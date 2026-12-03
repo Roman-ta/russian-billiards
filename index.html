@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Лаборатория пирамиды</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <h1>Лаборатория пирамиды</h1>
+    <button class="tb" id="bRack" title="Новая пирамида на разбой">Пирамида</button>
+    <button class="tb" id="bPresets" aria-haspopup="true" aria-expanded="false">Позиции ▾</button>
+    <button class="tb" id="bUndo" title="Вернуть шары как до удара">↶ Назад</button>
+    <button class="tb" id="bReplay" title="Тот же удар ещё раз">⟳ Повтор</button>
+    <button class="tb" id="bPlace" aria-pressed="false" title="Перетаскивать шары">Расставить</button>
+    <button class="tb" id="bSlow" aria-pressed="false">Замедлить</button>
+    <button class="tb" id="bTrails" aria-pressed="true">Следы</button>
+    <button class="tb" id="bAids" aria-pressed="true" title="Физика → геометрия → выкл">Линии: физика</button>
+    <button class="tb" id="bSound" aria-pressed="true">Звук</button>
+    <button class="tb" id="bLab" aria-expanded="false">⚙ Физика</button>
+  </header>
+  <main id="stage">
+    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas></div>
+    <div id="status"><div id="st1"></div><div id="st2"></div></div>
+  </main>
+  <section id="ctl" aria-label="Удар">
+    <div id="spinBox">
+      <div class="cap spinCap">Точка удара по шару</div>
+      <canvas id="spin" tabindex="0" aria-label="Точка удара по битку: накат, оттяжка, винт"></canvas>
+    </div>
+    <div id="spinRead"></div>
+    <div id="power" tabindex="0" role="slider" aria-label="Сила удара" aria-valuemin="0" aria-valuemax="100"><div id="powerFill"></div><div id="powerText"></div></div>
+    <div id="fine" tabindex="0" aria-label="Точная наводка: тяните влево или вправо"><span>◄ <span class="lg">точная&nbsp;</span>наводка ►</span></div>
+    <button class="big" id="bShoot">Удар</button>
+  </section>
+</div>
+
+<aside id="lab" aria-label="Параметры физики">
+  <div id="labHead"><h2>Физика стола</h2><button class="tb" id="bLabClose" aria-label="Закрыть">✕</button></div>
+  <div id="labBody">
+    <div class="help">
+      <p>Подгоните значения под настоящий стол: сделайте эталонный удар, сравните с тем, как это бывает в жизни, и двигайте ползунок. Настройки сохраняются в этом браузере.</p>
+    </div>
+    <div id="params"></div>
+    <h3>Управление</h3>
+    <div class="help">
+      <p>Тяните по столу — кий смотрит на палец. Тап по шару — целиться в него, двойной тап — бить этим шаром. Полоса «точная наводка» доворачивает прицел на доли градуса. Точка на круге — куда наклейка попадёт в биток: вверх накат, вниз оттяжка, вбок винт; край круга — 17 мм от центра.</p>
+      <p>На компьютере: ← → прицел (с Shift — грубо), ↑ ↓ сила, пробел — удар, колесо мыши — точная наводка.</p>
+      <p>На битке нарисованы точки, чтобы было видно его вращение. «Замедлить» показывает удар в 5 раз медленнее.</p>
+      <p>«Линии: физика» — удар прогоняется невидимо, и короткие линии показывают начало настоящего пути: прицельного с отбросом, битка после соударения с учётом силы и винта. «Геометрия» — простая касательная без винта. Длина линий — в «Физике», раздел «Прицел».</p>
+      <p>Заштрихованная часть круга — туда кий не провести: мешает борт или шар позади. Если биток у борта, оттяжки нет; если шар вплотную позади, бьём «с горы» по верхней части. Красное кольцо у края (16–17 мм) — небольшой риск кикса на силе; с поднятым кием риск выше.</p>
+    </div>
+  </div>
+  <div id="labFoot">
+    <button class="tb" id="bReset">Сбросить</button>
+    <button class="tb" id="bCopy">Скопировать</button>
+    <textarea id="copyArea" readonly aria-label="Настройки для копирования"></textarea>
+  </div>
+</aside>
+<div id="menu" role="menu"></div>
+<div id="toast" role="status"></div>
+<script type="module" src="/src/lab/app.js"></script>
+</body>
+</html>

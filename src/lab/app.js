@@ -1,0 +1,1118 @@
+// Лаборатория физики: вид стола сверху, удар, панель параметров. Инструмент для настройки физики с чемпионом;
+// игровой экран будет отдельным. Код пока на JavaScript, физика — из TypeScript-ядра.
+import * as Ph from '../physics/index.ts';
+import './lab.css';
+
+{
+const $ = (id) => document.getElementById(id);
+const KEY = 'pyramid-lab-params-v3';
+const AIM_LEN = 0.25;
+const unit = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+const fmt = (x, n) => x.toFixed(n).replace('.', ',').replace('-', '−');
+const MAXOFF = 0.5;
+
+const GROUPS = [
+  { title: 'Сукно', items: [
+    { k: 'muSlide', label: 'Трение скольжения на тихом ходу', min: 0.04, max: 0.3, step: 0.005, d: 3, hint: 'Как быстро сукно «съедает» накат и оттяжку: меньше — вращение живёт дольше, а клапштос держится дольше' },
+    { k: 'muSlideK', label: 'Рост трения при сильном вращении', min: 0, max: 0.05, step: 0.001, d: 3, hint: 'На сколько трение скольжения растёт на каждый м/с проскальзывания' },
+    { k: 'muRoll', label: 'Сопротивление качению', min: 0.003, max: 0.03, step: 0.0005, d: 4, hint: 'Больше — шар катится короче (медленное сукно)' },
+    { k: 'muSpin', label: 'Затухание винта', min: 0.002, max: 0.05, step: 0.001, d: 3, hint: 'Как быстро гаснет боковое вращение' } ] },
+  { title: 'Удар', items: [
+    { k: 'maxBallSpeed', label: 'Скорость шара на 100 %', min: 5, max: 14, step: 0.1, d: 1, unit: 'м/с', hint: 'Сила задаёт скорость шара, поэтому винт её не съедает' },
+    { k: 'spinEff', label: 'Передача вращения', min: 0.5, max: 1.2, step: 0.01, d: 2, unit: '×', hint: '1 — идеальная передача для точки удара' },
+    { k: 'spinFade', label: 'Предел вращения на сильном ударе', min: 2, max: 15, step: 0.1, d: 1, unit: 'м/с', hint: 'Выше этой скорости шара кий передаёт заметно меньше вращения: меньше значение — слабее оттяжка на силе' },
+    { k: 'squirt', label: 'Снос битка от винта', min: 0, max: 3, step: 0.05, d: 2, unit: '°', hint: 'Отклонение битка в сторону, противоположную винту, при крайнем винте' },
+    { k: 'cueElev', label: 'Обычный подъём кия', min: 0, max: 10, step: 0.5, d: 1, unit: '°', hint: 'Из-за подъёма боковой винт слегка закручивает шар обратно и гасит снос' },
+    { k: 'cueElevMax', label: 'Предельный подъём кия', min: 10, max: 45, step: 1, d: 0, unit: '°', hint: 'Если провести кий к точке удара можно только круче — эта часть шара недоступна. Когда даже верх так не достать, бьём «с горы» по верхней половине' },
+    { k: 'miscues', label: 'Киксы', toggle: true, hint: 'Кикс бывает у самого края круга (16–17 мм) на силе и когда кий поднят над шарами или бортом' } ] },
+  { title: 'Шары', items: [
+    { k: 'eBall', label: 'Упругость шар–шар', min: 0.8, max: 0.99, step: 0.005, d: 3 },
+    { k: 'ballFriction', label: 'Отбросы при резке', min: 0, max: 2.5, step: 0.05, d: 2, unit: '×', hint: '1 — чистые шары; больше — сильнее отбрасывает прицельный при резке' },
+    { k: 'ballGrip', label: 'Сцепление шаров при винте', min: 0, max: 0.08, step: 0.002, d: 3, hint: 'Насколько винт битка тянет за собой прицельный и меняет угол битка после удара' },
+    { k: 'ballMass', label: 'Масса шара', min: 0.2, max: 0.32, step: 0.001, d: 0, unit: 'г', scale: 1000 },
+    { k: 'ballDiameter', label: 'Диаметр шара', min: 0.0571, max: 0.072, step: 0.0005, d: 1, unit: 'мм', scale: 1000 } ] },
+  { title: 'Борта', items: [
+    { k: 'eCushion', label: 'Упругость борта', min: 0.5, max: 0.95, step: 0.005, d: 3 },
+    { k: 'muCushion', label: 'Трение о резину', min: 0, max: 0.5, step: 0.01, d: 2, hint: 'Сколько винт и накат меняют угол отскока' },
+    { k: 'cushionHeight', label: 'Высота носика резины', min: 0.55, max: 0.72, step: 0.005, d: 3, unit: '× D', hint: 'В долях диаметра шара' } ] },
+  { title: 'Лузы', items: [
+    { k: 'cornerMouth', label: 'Створ угловой', min: 0.068, max: 0.09, step: 0.0005, d: 1, unit: 'мм', scale: 1000, hint: 'Самое узкое место между губками' },
+    { k: 'sideMouth', label: 'Створ средней', min: 0.07, max: 0.1, step: 0.0005, d: 1, unit: 'мм', scale: 1000 },
+    { k: 'cornerJawRadius', label: 'Закругление губок угловых', min: 0, max: 0.03, step: 0.0005, d: 1, unit: 'мм', scale: 1000 },
+    { k: 'sideJawRadius', label: 'Закругление губок средних', min: 0, max: 0.03, step: 0.0005, d: 1, unit: 'мм', scale: 1000 },
+    { k: 'cornerJawAngle', label: 'Раскрытие губок угловых', min: -15, max: 45, step: 1, d: 0, unit: '°', hint: 'Плюс — за створом луза расширяется, минус — сужается' },
+    { k: 'sideJawAngle', label: 'Раскрытие губок средних', min: -15, max: 45, step: 1, d: 0, unit: '°' },
+    { k: 'cornerShelf', label: 'Край провала угловых', min: -0.02, max: 0.03, step: 0.0005, d: 1, unit: 'мм', scale: 1000, hint: 'Где кончается плита: минус — перед створом, плюс — за ним' },
+    { k: 'sideShelf', label: 'Край провала средних', min: -0.02, max: 0.03, step: 0.0005, d: 1, unit: 'мм', scale: 1000 },
+    { k: 'fallTime', label: 'Время провала', min: 0.01, max: 0.15, step: 0.005, d: 0, unit: 'мс', scale: 1000, hint: 'Сколько шар висит над провалом, прежде чем упасть. Больше — луза чаще выплёвывает быстрые шары' },
+    { k: 'muJaw', label: 'Трение губок', min: 0, max: 0.8, step: 0.01, d: 2 } ] },
+  { title: 'Прицел', items: [
+    { k: 'aimLen', label: 'Длина линий после соударения', min: 0.1, max: 0.6, step: 0.01, d: 0, unit: 'см', scale: 100, hint: 'Сколько пути прицельного и битка показывают линии. Короче — играть труднее; в игре это будет уровень сложности' } ] },
+  { title: 'Стол', items: [
+    { k: 'tableLength', label: 'Длина поля', min: 2.5, max: 3.7, step: 0.005, d: 0, unit: 'мм', scale: 1000 },
+    { k: 'tableWidth', label: 'Ширина поля', min: 1.25, max: 1.85, step: 0.0025, d: 0, unit: 'мм', scale: 1000 } ] }
+];
+
+function loadParams() {
+  const d = Ph.defaultParams();
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (s && typeof s === 'object') for (const k in d) if (typeof s[k] === 'number' && isFinite(s[k])) d[k] = s[k];
+    if (s && typeof s.miscues === 'boolean') d.miscues = s.miscues;
+    if (s && typeof s.aimLen === 'number' && isFinite(s.aimLen)) d.aimLen = s.aimLen;
+  } catch (e) { /* хранилище недоступно */ }
+  if (typeof d.miscues !== 'boolean') d.miscues = true;
+  if (typeof d.aimLen !== 'number') d.aimLen = AIM_LEN;
+  return d;
+}
+function saveParams() { try { localStorage.setItem(KEY, JSON.stringify(S.params)); } catch (e) { /* ignore */ } }
+
+const S = {
+  params: loadParams(), sim: null, sel: 0, aim: 0, power: 0.45, spin: [0, 0],
+  place: false, slow: false, trails: true, aids: 'phys', sound: true,
+  moving: false, ff: false, acc: 0, pre: null, last: null, info: null,
+  trail: [], trailT: 0, dirty: true, seed: 20261130, potted: [], pots: [], drag: null, hint: true, note: '',
+  zone: null, zoneKey: '', pred: null, predKey: '', paramVer: 0, scratch: null
+};
+S.sim = new Ph.Sim(S.params);
+S.scratch = new Ph.Sim(S.params);
+
+// ---------- звук (синтез; настоящие звуки запишем в клубе) ----------
+const Snd = {
+  ctx: null, noise: null,
+  init() {
+    if (!this.ctx) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        const n = Math.floor(this.ctx.sampleRate * 0.6);
+        const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        this.noise = buf;
+      } catch (e) { this.ctx = null; }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  },
+  ok() { return this.ctx && S.sound && this.ctx.state === 'running'; },
+  env(node, t0, peak, decay) {
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+    node.connect(g); g.connect(this.ctx.destination);
+  },
+  tone(f, t0, peak, decay, type, f2) {
+    const o = this.ctx.createOscillator();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(f, t0);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + decay);
+    this.env(o, t0, peak, decay); o.start(t0); o.stop(t0 + decay + 0.03);
+  },
+  hiss(t0, peak, decay, ft, f, q) {
+    const s = this.ctx.createBufferSource(); s.buffer = this.noise;
+    const bq = this.ctx.createBiquadFilter(); bq.type = ft; bq.frequency.value = f; bq.Q.value = q || 1;
+    s.connect(bq); this.env(bq, t0, peak, decay); s.start(t0, Math.random() * 0.4); s.stop(t0 + decay + 0.03);
+  },
+  ball(v) { if (!this.ok()) return; const t = this.ctx.currentTime, a = Math.min(1, Math.pow(v / 3, 0.7)) * 0.55;
+    this.tone(1650 + 300 * Math.random(), t, a, 0.04, 'sine', 1400); this.tone(3700, t, a * 0.3, 0.012, 'triangle'); this.hiss(t, a * 0.5, 0.014, 'bandpass', 4200, 1.2); },
+  cushion(v, jaw) { if (!this.ok()) return; const t = this.ctx.currentTime, a = Math.min(1, v / 3) * 0.5;
+    this.hiss(t, a, 0.07, 'lowpass', jaw ? 900 : 450, 0.7); this.tone(jaw ? 220 : 140, t, a * 0.6, 0.06, 'sine', 90); },
+  pocket(v) { if (!this.ok()) return; const t = this.ctx.currentTime, a = Math.min(1, 0.3 + v / 3) * 0.5;
+    this.tone(110, t, a, 0.15, 'sine', 70); this.hiss(t, a * 0.6, 0.12, 'lowpass', 350, 0.8); this.tone(900, t + 0.05, a * 0.12, 0.03); this.tone(760, t + 0.11, a * 0.08, 0.03); },
+  cue(v) { if (!this.ok()) return; const t = this.ctx.currentTime, a = Math.min(1, 0.25 + v / 5) * 0.5;
+    this.hiss(t, a, 0.02, 'bandpass', 1400, 1.5); this.tone(820, t, a * 0.5, 0.03, 'sine', 600); },
+  miscue() { if (!this.ok()) return; const t = this.ctx.currentTime;
+    this.tone(260, t, 0.35, 0.05, 'triangle', 140); this.hiss(t + 0.01, 0.25, 0.09, 'highpass', 2500, 0.7); }
+};
+
+// ---------- позиции ----------
+const PRESETS = [
+  ['rack', 'Пирамида на разбой'], ['straight', 'Прямой в угол'], ['cut', 'Резка 30° в угол'],
+  ['rail', 'Бортовой вдоль борта'], ['railcue', 'Биток у борта'], ['over', 'Шар позади битка: с горы'],
+  ['svoyak', 'Свояк в середину'], ['two', 'Два шара'],
+  ['single', 'Один биток: борта'], ['restore', 'Вернуть забитые шары']
+];
+
+function setup(name) {
+  const sim = S.sim, P = sim.P, T = sim.T, L = T.L, W = T.W, R = sim.R, Dc = T.Dc;
+  if (name === 'restore') { restoreBalls(); return; }
+  S.moving = false;
+  sim.clear();
+  S.seed = (S.seed * 16807) % 2147483647;
+  const rnd = Ph.mulberry32(S.seed);
+  const add = (num, x, y) => sim.addBall(num, x, y, Ph.randomOrientation(rnd));
+  const d = [Math.SQRT1_2, Math.SQRT1_2], K = [L / 2, W / 2];
+  const dirTo = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  let aim = 0, power = 0.45, spin = [0, 0];
+  if (name === 'rack') {
+    const c = add(0, -L / 4, 0);
+    Ph.rackPositions(P, S.seed).forEach(r => sim.addBall(r.num, r.x, r.y, r.q));
+    aim = dirTo(c.p, sim.balls[1].p); power = 0.8; spin = [0, 0.08];
+  } else if (name === 'straight') {
+    const O = [K[0] - d[0] * 0.6, K[1] - d[1] * 0.6], C = [O[0] - d[0] * 0.9, O[1] - d[1] * 0.9];
+    add(0, C[0], C[1]); add(7, O[0], O[1]); aim = dirTo(C, O); power = 0.35;
+  } else if (name === 'cut') {
+    const O = [K[0] - d[0] * 0.7, K[1] - d[1] * 0.7], G = [O[0] - d[0] * 2 * R, O[1] - d[1] * 2 * R];
+    const a = 75 * Math.PI / 180, C = [G[0] - Math.cos(a) * 0.9, G[1] - Math.sin(a) * 0.9];
+    add(0, C[0], C[1]); add(12, O[0], O[1]); aim = dirTo(C, G); power = 0.35;
+  } else if (name === 'rail') {
+    const y = -W / 2 + Dc + 0.0002, O = [L / 2 - 0.7, y], C = [O[0] - 0.414, y + 0.0475];
+    add(0, C[0], C[1]); add(5, O[0], O[1]); aim = dirTo(C, [O[0] - 2 * R, O[1]]); power = 0.3; spin = [0, 0.15];
+  } else if (name === 'railcue') {
+    const C = [0.35, -W / 2 + Dc + 0.0002], u = unit(-C[0], W / 2 - C[1]), O = [C[0] + u[0] * 0.7, C[1] + u[1] * 0.7];
+    add(0, C[0], C[1]); add(11, O[0], O[1]); aim = dirTo(C, O); power = 0.4; spin = [0, -0.35];
+  } else if (name === 'over') {
+    const C = [-0.4, 0.1], u = unit(L / 2 - C[0], W / 2 - C[1]);
+    add(0, C[0], C[1]); add(4, C[0] - u[0] * (2 * R + 0.0003), C[1] - u[1] * (2 * R + 0.0003));
+    add(11, C[0] + u[0] * 0.7, C[1] + u[1] * 0.7); aim = Math.atan2(u[1], u[0]); power = 0.35; spin = [0, -0.2];
+  } else if (name === 'svoyak') {
+    const Sp = [0, W / 2 - 0.01], G = [0.18, W / 2 - 0.44];
+    const t = unit(Sp[0] - G[0], Sp[1] - G[1]), n = [t[1], -t[0]];
+    const O = [G[0] + n[0] * 2 * R, G[1] + n[1] * 2 * R], phi = 50 * Math.PI / 180;
+    const a = unit(Math.cos(phi) * n[0] + Math.sin(phi) * t[0], Math.cos(phi) * n[1] + Math.sin(phi) * t[1]);
+    add(0, G[0] - a[0] * 0.8, G[1] - a[1] * 0.8); add(9, O[0], O[1]);
+    aim = Math.atan2(a[1], a[0]); power = 0.38; spin = [0, -0.12];
+  } else if (name === 'two') {
+    const c = add(0, -L / 4, 0); add(1, 0, 0); aim = dirTo(c.p, [0, 0]); power = 0.4;
+  } else {
+    add(0, -0.4, -0.25); aim = 55 * Math.PI / 180; power = 0.4;
+  }
+  S.sel = 0; S.aim = aim; S.power = power; S.spin = spin;
+  S.pre = null; S.last = null; S.info = null; S.trail = []; S.potted = []; S.pots = []; S.note = '';
+  if (name === 'railcue' || name === 'over') {
+    refreshZone();
+    const b = Math.max(0.05, S.spin[1] + 0.02);
+    solveAim(name === 'railcue' ? 1 : 2, name === 'railcue' ? 4 : 0, [[S.power, b], [S.power + 0.05, b + 0.05]]);
+    S.spin = clampSpin(S.spin[0], S.spin[1]);
+  }
+  if (name === 'rail') {
+    S.note = 'Прицельный прижат к борту и идёт вдоль него. В пирамиде такой шар в угол не падает: дальняя губка выбивает его на любой силе и с любым винтом.';
+  } else if (name === 'railcue') {
+    S.note = 'Биток прижат к борту: низ шара закрыт бортом (заштриховано на круге), оттяжки нет — только центр и накат. Отодвиньте биток в «Расставить», и оттяжка вернётся.';
+  } else if (name === 'over') {
+    S.note = 'Шар вплотную позади битка: кий проводят над ним, бьём «с горы» — доступна только верхняя часть шара, риск кикса выше.';
+  } else if (name === 'cut') {
+    const r = solveAim(1, 0, [[0.35, 0], [0.3, 0.1], [0.45, 0]]);
+    S.note = r ? 'Прицел подобран прогоном физики: прицельный отбрасывает на ' + fmt(r.throwDeg, 1) + '°, поэтому целимся на ' + fmt(Math.abs(r.shiftMm), 1) + ' мм тоньше геометрии.'
+      : 'При этих настройках физики подобрать прицел не удалось — попробуйте сами.';
+  } else if (name === 'svoyak') {
+    const r = solveAim(0, 4, [[0.5, -0.2], [0.5, -0.12], [0.55, -0.3], [0.45, -0.25], [0.6, -0.2]]);
+    S.note = r ? 'Свояк в середину: сила ' + Math.round(S.power * 100) + ' %, оттяжка ' + Math.round(-S.spin[1] * 34) + ' мм, чтобы биток пришёл к шару без вращения. Прицел подобран прогоном физики.'
+      : 'При этих настройках физики подобрать свояк не удалось — попробуйте сами.';
+  }
+  resize(); updateUI();
+}
+
+// Подбор прицела перебором: прогоняем удар с разными углами и берём середину окна, где шар падает в нужную лузу
+function trialRun(trial, snap, aim, targetId) {
+  trial.restore(snap);
+  const el = trial.cueElevation(S.sel, aim, S.spin[0], S.spin[1]).elevDeg;
+  trial.strike(S.sel, aim, S.power, S.spin[0], S.spin[1], { elev: el });
+  const end = trial.time + 8;
+  while (trial.isMoving() && trial.time < end && trial.balls[targetId].on) trial.advance(Ph.DT);
+  return trial.balls[targetId];
+}
+// Для прицельного шара начинаем от геометрии (призрак шара на линии в створ лузы), для свояка — от прицела позиции.
+// Окно ищем с шагом 0,02°: на дистанции 1–2 м створ пирамиды — это доли градуса.
+function solveAim(targetId, pocket, combos) {
+  const snap = S.sim.snapshot(), trial = new Ph.Sim(S.params), deg = Math.PI / 180, R = S.sim.R;
+  const cb0 = S.sim.balls[S.sel], ob0 = S.sim.balls[targetId], pk = S.sim.T.pockets[pocket];
+  let base = S.aim, span = 1.5, step = 0.06;
+  if (targetId !== S.sel) {
+    const T = [pk.K[0] + pk.d[0] * (pk.fall + 0.03), pk.K[1] + pk.d[1] * (pk.fall + 0.03)];
+    const t = unit(T[0] - ob0.p[0], T[1] - ob0.p[1]), G = [ob0.p[0] - t[0] * 2 * R, ob0.p[1] - t[1] * 2 * R];
+    base = Math.atan2(G[1] - cb0.p[1], G[0] - cb0.p[0]); span = 0.8; step = 0.02;
+  }
+  const hit = (off) => { const b = trialRun(trial, snap, base + off * deg, targetId); return !b.on && b.pocket === pocket; };
+  for (const [power, b] of combos) {
+    S.power = power; S.spin = [0, b];
+    const n = Math.round(span / step);
+    let runs = [], cur = null;
+    for (let k = -n; k <= n; k++) {
+      if (hit(k * step)) { if (cur) cur[1] = k; else cur = [k, k]; }
+      else if (cur) { runs.push(cur); cur = null; }
+    }
+    if (cur) runs.push(cur);
+    if (!runs.length) continue;
+    runs.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]));
+    let lo = runs[0][0] * step, hi = runs[0][1] * step;
+    if (step > 0.03) {
+      while (lo - runs[0][0] * step > -step && hit(lo - 0.01)) lo -= 0.01;
+      while (hi - runs[0][1] * step < step && hit(hi + 0.01)) hi += 0.01;
+    }
+    const best = (lo + hi) / 2;
+    S.aim = base + best * deg;
+    // отброс прицельного: угол между его скоростью и линией центров в момент удара
+    trial.restore(snap);
+    trial.strike(S.sel, S.aim, S.power, S.spin[0], S.spin[1], { elev: trial.cueElevation(S.sel, S.aim, S.spin[0], S.spin[1]).elevDeg });
+    let throwDeg = 0, first = null;
+    const end = trial.time + 5;
+    while (trial.time < end && !first) {
+      trial.advance(Ph.DT);
+      const e = trial.events.find(x => x.type === 'ball' && (x.i === S.sel || x.j === S.sel));
+      if (e) first = e.i === S.sel ? e.j : e.i;
+    }
+    if (first !== null) {
+      const cb = trial.balls[S.sel], ob = trial.balls[first], nn = unit(ob.p[0] - cb.p[0], ob.p[1] - cb.p[1]);
+      throwDeg = Math.abs(Math.atan2(nn[0] * ob.v[1] - nn[1] * ob.v[0], nn[0] * ob.v[0] + nn[1] * ob.v[1])) / deg;
+    }
+    const dist = Math.hypot(ob0.p[0] - cb0.p[0], ob0.p[1] - cb0.p[1]);
+    return { corrDeg: best, throwDeg, shiftMm: dist * best * deg * 1000 };
+  }
+  return null;
+}
+
+function freeSpot(x0, y0, skip) {
+  const sim = S.sim, R = sim.R, T = sim.T;
+  for (let ring = 0; ring < 40; ring++) {
+    const n = Math.max(1, ring * 6);
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2, x = x0 + Math.cos(a) * ring * 2.2 * R, y = y0 + Math.sin(a) * ring * 2.2 * R;
+      if (Math.abs(x) > T.L / 2 - T.Dc - 0.002 || Math.abs(y) > T.W / 2 - T.Dc - 0.002) continue;
+      if (sim.balls.every(o => !o.on || o === skip || Math.hypot(o.p[0] - x, o.p[1] - y) > 2 * R + 0.0005)) return [x, y];
+    }
+  }
+  return [x0, y0];
+}
+
+function restoreBalls() {
+  if (S.moving) return;
+  for (const b of S.sim.balls) {
+    if (b.on) continue;
+    b.on = true; b.pocket = -1; b.holeT = -1;
+    b.p = freeSpot(S.sim.T.L / 4, 0, b);
+  }
+  S.pots = []; S.pre = null; S.dirty = true; updateUI();
+}
+
+function clampBalls() {
+  const T = S.sim.T, m = T.Dc + 0.0005;
+  for (const b of S.sim.balls) {
+    if (!b.on) continue;
+    b.p[0] = Math.max(-T.L / 2 + m, Math.min(T.L / 2 - m, b.p[0]));
+    b.p[1] = Math.max(-T.W / 2 + m, Math.min(T.W / 2 - m, b.p[1]));
+  }
+}
+
+// ---------- доступная часть шара и прогон удара ----------
+function posKey() { return S.sim.balls.map(b => b.on ? b.p[0].toFixed(4) + ',' + b.p[1].toFixed(4) : '-').join(';'); }
+function aimKey() { return S.sel + '|' + S.aim.toFixed(5) + '|' + posKey() + '|' + S.paramVer; }
+// Пересчитать зону, если сменились прицел, шары или настройки; точку удара прижать к доступной части
+function refreshZone() {
+  const b = S.sim.balls[S.sel];
+  if (!b || !b.on || S.moving) return false;
+  const key = aimKey();
+  let changed = false;
+  if (key !== S.zoneKey) { S.zoneKey = key; S.zone = S.sim.reachZone(S.sel, S.aim, MAXOFF); changed = true; }
+  const c = clampSpin(S.spin[0], S.spin[1]);
+  if (Math.abs(c[0] - S.spin[0]) > 1e-9 || Math.abs(c[1] - S.spin[1]) > 1e-9) { S.spin = c; changed = true; }
+  return changed;
+}
+function zoneBmin(z, a) {
+  const t = (a - z.a0) / z.da, n = z.bmin.length - 1;
+  const k = Math.max(0, Math.min(n, Math.floor(t))), k2 = Math.min(n, k + 1), f = Math.max(0, Math.min(1, t - k));
+  const b1 = z.bmin[k], b2 = z.bmin[k2];
+  if (!isFinite(b1) || !isFinite(b2)) return Math.max(b1, b2);
+  return b1 + (b2 - b1) * f;
+}
+function clampSpin(a, b) {
+  const m = Math.hypot(a, b);
+  if (m > MAXOFF) { a *= MAXOFF / m; b *= MAXOFF / m; }
+  const z = S.zone;
+  if (!z || !z.limited) return [a, b];
+  const lim = zoneBmin(z, a);
+  if (isFinite(lim) && b >= lim) return [a, b];
+  // сначала просто поднимаем точку до границы на той же вертикали — винт не меняется
+  if (isFinite(lim) && lim <= Math.sqrt(Math.max(0, MAXOFF * MAXOFF - a * a))) return [a, lim];
+  let best = null, bd = Infinity;
+  const consider = (ak, bk) => {
+    const bm = Math.sqrt(Math.max(0, MAXOFF * MAXOFF - ak * ak));
+    if (!isFinite(bk) || bk > bm + 1e-9) return;
+    const bb = Math.min(bm, Math.max(bk, b)), d = Math.hypot(ak - a, bb - b);
+    if (d < bd) { bd = d; best = [ak, bb]; }
+  };
+  consider(a, lim);
+  for (let k = 0; k < z.bmin.length; k++) consider(z.a0 + k * z.da, z.bmin[k]);
+  return best || [0, MAXOFF];
+}
+// Невидимый прогон удара для линий прицела (без кикса)
+function prediction() {
+  const b = S.sim.balls[S.sel];
+  if (S.aids !== 'phys' || !b || !b.on || S.moving) return null;
+  const key = S.zoneKey + '|' + S.power.toFixed(4) + '|' + S.spin[0].toFixed(4) + ',' + S.spin[1].toFixed(4) + '|' + S.params.aimLen;
+  if (key !== S.predKey) {
+    S.predKey = key;
+    const e = S.sim.cueElevation(S.sel, S.aim, S.spin[0], S.spin[1]);
+    S.pred = Ph.predictShot(S.sim, S.scratch, S.sel, S.aim, S.power, S.spin[0], S.spin[1], e.elevDeg, 5, S.params.aimLen + 0.05);
+  }
+  return S.pred;
+}
+
+// ---------- вид ----------
+const cv = $('table'), ctx = cv.getContext('2d');
+const layer = document.createElement('canvas'), lctx = layer.getContext('2d');
+let V = { s: 100, cx: 0, cy: 0, portrait: false, dpr: 1 };
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  layer.width = cv.width; layer.height = cv.height;
+  const T = S.sim.T, M = T.cushionDepth + T.railWidth, ww = T.L + 2 * M, wh = T.W + 2 * M;
+  const portrait = r.height > r.width * 1.05, pad = 6, foot = 0;
+  const s = portrait ? Math.min((r.width - 2 * pad) / wh, (r.height - 2 * pad - foot) / ww)
+                     : Math.min((r.width - 2 * pad) / ww, (r.height - 2 * pad - foot) / wh);
+  V = { s, cx: r.width / 2, cy: (r.height - foot) / 2, portrait, dpr };
+  drawLayer();
+  S.dirty = true;
+}
+function worldTf(g) {
+  const d = V.dpr, s = V.s;
+  if (V.portrait) g.setTransform(0, -s * d, -s * d, 0, V.cx * d, V.cy * d);
+  else g.setTransform(s * d, 0, 0, -s * d, V.cx * d, V.cy * d);
+}
+const toScreen = (x, y) => V.portrait ? [V.cx - V.s * y, V.cy - V.s * x] : [V.cx + V.s * x, V.cy - V.s * y];
+const toWorld = (X, Y) => V.portrait ? [(V.cy - Y) / V.s, (V.cx - X) / V.s] : [(X - V.cx) / V.s, (V.cy - Y) / V.s];
+const vecScreen = (x, y) => V.portrait ? [-y, -x] : [x, -y];
+
+function rrect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h); g.lineTo(x + r, y + h);
+  g.quadraticCurveTo(x, y + h, x, y + h - r); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath();
+}
+function arcPts(j) {
+  if (j.r <= 0) return [j.A.slice(), j.B.slice()];
+  const a0 = Math.atan2(j.A[1] - j.C[1], j.A[0] - j.C[0]), a1 = Math.atan2(j.B[1] - j.C[1], j.B[0] - j.C[0]);
+  let da = a1 - a0;
+  while (da > Math.PI) da -= 2 * Math.PI;
+  while (da < -Math.PI) da += 2 * Math.PI;
+  const pts = [];
+  for (let i = 0; i <= 12; i++) { const a = a0 + da * i / 12; pts.push([j.C[0] + j.r * Math.cos(a), j.C[1] + j.r * Math.sin(a)]); }
+  return pts;
+}
+function corridor(pk) {
+  const [j0, j1] = pk.jaws, p = new Path2D();
+  const a = arcPts(j0);
+  p.moveTo(a[0][0], a[0][1]);
+  for (const q of a) p.lineTo(q[0], q[1]);
+  p.lineTo(j0.E[0], j0.E[1]); p.lineTo(j1.E[0], j1.E[1]);
+  for (const q of arcPts(j1).reverse()) p.lineTo(q[0], q[1]);
+  p.closePath();
+  return p;
+}
+
+function piecePath(pc, cd) {
+  const out = (j) => {
+    const fn = j.f[0] * pc.n[0] + j.f[1] * pc.n[1];
+    const t = (-cd - ((j.B[0] - j.A[0]) * pc.n[0] + (j.B[1] - j.A[1]) * pc.n[1])) / (Math.abs(fn) < 1e-3 ? -1e-3 : fn);
+    return [j.B[0] + j.f[0] * t, j.B[1] + j.f[1] * t];
+  };
+  const inner = arcPts(pc.j1).reverse().concat(arcPts(pc.j2));
+  const p = new Path2D();
+  inner.forEach((q, i) => i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]));
+  const F2 = out(pc.j2), F1 = out(pc.j1);
+  p.lineTo(F2[0], F2[1]); p.lineTo(F1[0], F1[1]); p.closePath();
+  return { path: p, inner, F1, F2 };
+}
+
+function drawLayer() {
+  const g = lctx, T = S.sim.T, P = S.sim.P, L = T.L, W = T.W, cd = T.cushionDepth, rw = T.railWidth, px = 1 / V.s;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, layer.width, layer.height);
+  worldTf(g);
+  const ox = L / 2 + cd + rw, oy = W / 2 + cd + rw;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 26 * V.dpr;
+  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = '#3a2215'; g.fill(); g.restore();
+  const wg = g.createLinearGradient(0, -oy, 0, oy);
+  wg.addColorStop(0, '#714328'); wg.addColorStop(0.06, '#5a331d'); wg.addColorStop(0.5, '#4a2a17'); wg.addColorStop(0.94, '#5a331d'); wg.addColorStop(1, '#714328');
+  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = wg; g.fill();
+  g.strokeStyle = 'rgba(255,214,170,.07)'; g.lineWidth = px;
+  for (let k = 1; k < 7; k++) { const t = 0.012 + k * 0.014; rrect(g, -ox + t, -oy + t, 2 * (ox - t), 2 * (oy - t), 0.06); g.stroke(); }
+  g.fillStyle = '#2b1a10'; g.fillRect(-L / 2 - cd - 0.004, -W / 2 - cd - 0.004, L + 2 * cd + 0.008, W + 2 * cd + 0.008);
+  const holes = T.pockets.map(pk => {
+    const rho = (pk.kind === 'corner' ? P.cornerMouth : P.sideMouth) / 2 + 0.007;
+    return { pk, ro: rho + 0.012, c: [pk.K[0] + pk.d[0] * (pk.fall + rho), pk.K[1] + pk.d[1] * (pk.fall + rho)] };
+  });
+  for (const h of holes) {
+    g.beginPath(); g.arc(h.c[0], h.c[1], h.ro + 0.009, 0, 2 * Math.PI);
+    g.lineWidth = 0.018; g.strokeStyle = '#5e3f24'; g.stroke();
+    g.beginPath(); g.arc(h.c[0], h.c[1], h.ro + 0.018, 0, 2 * Math.PI);
+    g.lineWidth = 1.6 * px; g.strokeStyle = '#c9a46a'; g.stroke();
+  }
+  const cg = g.createRadialGradient(0, 0, 0.05, 0, 0, L * 0.62);
+  cg.addColorStop(0, '#15845c'); cg.addColorStop(0.65, '#0e6b47'); cg.addColorStop(1, '#0a5a3b');
+  g.fillStyle = cg; g.fillRect(-L / 2, -W / 2, L, W);
+  for (const h of holes) {
+    g.save();
+    g.translate(h.pk.K[0], h.pk.K[1]); g.rotate(Math.atan2(h.pk.d[1], h.pk.d[0]));
+    g.beginPath(); g.rect(h.pk.fall - 0.3, -0.3, 0.3, 0.6); g.clip();
+    g.setTransform(1, 0, 0, 1, 0, 0); worldTf(g);
+    g.fillStyle = '#0d6444'; g.fill(corridor(h.pk));
+    g.restore();
+  }
+  for (const h of holes) {
+    g.save();
+    g.translate(h.pk.K[0], h.pk.K[1]); g.rotate(Math.atan2(h.pk.d[1], h.pk.d[0]));
+    g.beginPath(); g.rect(h.pk.fall, -0.3, 0.6, 0.6); g.clip();
+    g.setTransform(1, 0, 0, 1, 0, 0); worldTf(g);
+    const hg = g.createRadialGradient(h.c[0], h.c[1], 0, h.c[0], h.c[1], h.ro);
+    hg.addColorStop(0, '#000'); hg.addColorStop(0.75, '#090605'); hg.addColorStop(1, '#2a1b10');
+    g.fillStyle = hg; g.beginPath(); g.arc(h.c[0], h.c[1], h.ro, 0, 2 * Math.PI); g.fill();
+    g.restore();
+  }
+  for (const pc of T.pieces) {
+    const pp = piecePath(pc, cd);
+    const ng = g.createLinearGradient(pc.j1.A[0], pc.j1.A[1], pc.j1.A[0] - pc.n[0] * cd, pc.j1.A[1] - pc.n[1] * cd);
+    ng.addColorStop(0, '#0c5d3e'); ng.addColorStop(1, '#08452e');
+    g.fillStyle = ng; g.fill(pp.path);
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1.2 * px; g.stroke(pp.path);
+    g.beginPath(); pp.inner.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
+    g.strokeStyle = 'rgba(190,255,220,.22)'; g.lineWidth = 1.4 * px; g.stroke();
+  }
+  g.strokeStyle = 'rgba(255,255,255,.16)'; g.lineWidth = px;
+  g.beginPath(); g.moveTo(-L / 4, -W / 2); g.lineTo(-L / 4, W / 2); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.55)';
+  for (const x of [-L / 4, 0, L / 4]) { g.beginPath(); g.arc(x, 0, 2.2 * px, 0, 2 * Math.PI); g.fill(); }
+  const dot = (x, y) => { g.beginPath(); g.arc(x, y, Math.max(0.006, 3 * px), 0, 2 * Math.PI); g.fillStyle = '#e8dcc0'; g.fill(); };
+  const yr = W / 2 + cd + rw * 0.5, xr = L / 2 + cd + rw * 0.5;
+  for (const k of [-3, -2, -1, 1, 2, 3]) for (const sy of [-1, 1]) dot(k * L / 8, sy * yr);
+  for (const k of [-1, 0, 1]) for (const sx of [-1, 1]) dot(sx * xr, k * W / 4);
+}
+
+// ---------- прицел ----------
+function castRay(b, ang) {
+  const sim = S.sim, R = sim.R, Dc = sim.T.Dc, ux = Math.cos(ang), uy = Math.sin(ang);
+  let best = 4, hit = null;
+  for (const o of sim.balls) {
+    if (!o.on || o === b) continue;
+    const dx = o.p[0] - b.p[0], dy = o.p[1] - b.p[1], pr = dx * ux + dy * uy;
+    if (pr <= 0) continue;
+    const pp = dx * dx + dy * dy - pr * pr;
+    if (pp >= 4 * R * R) continue;
+    const t = pr - Math.sqrt(4 * R * R - pp);
+    if (t < best) { best = Math.max(0, t); hit = { type: 'ball', o }; }
+  }
+  for (const s of sim.T.segs) {
+    const vn = ux * s.n[0] + uy * s.n[1];
+    if (vn >= -1e-9) continue;
+    const dist = (b.p[0] - s.a[0]) * s.n[0] + (b.p[1] - s.a[1]) * s.n[1] - Dc;
+    if (dist < -0.001) continue;
+    const t = Math.max(0, dist) / -vn;
+    if (t >= best) continue;
+    const lam = (b.p[0] + ux * t - s.a[0]) * s.d[0] + (b.p[1] + uy * t - s.a[1]) * s.d[1];
+    if (lam < 0 || lam > s.len) continue;
+    best = t; hit = { type: 'cushion', n: s.n };
+  }
+  for (const c of sim.T.arcs) {
+    const rr = c.r + Dc, dx = b.p[0] - c.c[0], dy = b.p[1] - c.c[1], dv = dx * ux + dy * uy;
+    if (dv >= 0) continue;
+    const dd = dx * dx + dy * dy - rr * rr;
+    if (dd < 0) continue;
+    const disc = dv * dv - dd;
+    if (disc < 0) continue;
+    const t = -dv - Math.sqrt(disc);
+    if (t < best) { best = t; hit = { type: 'cushion', n: unit(b.p[0] + ux * t - c.c[0], b.p[1] + uy * t - c.c[1]) }; }
+  }
+  return { t: best, hit, g: [b.p[0] + ux * best, b.p[1] + uy * best], u: [ux, uy] };
+}
+
+// Линии по физике: начало настоящего пути битка и прицельного при выбранных силе, винте и подъёме кия.
+// Короткие (длина из панели), без отметок лузы и остановки — иначе игра становится слишком лёгкой.
+function drawPrediction(b, pr) {
+  const R = S.sim.R, px = 1 / V.s, L = S.params.aimLen;
+  worldTf(ctx); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  // ломаная pts от индекса from до to, не длиннее len
+  const line = (pts, from, to, len) => {
+    ctx.beginPath(); ctx.moveTo(pts[from][0], pts[from][1]);
+    let left = len;
+    for (let k = from + 1; k <= to && left > 0; k++) {
+      const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], d = Math.hypot(dx, dy);
+      if (d >= left) { const f = left / d; ctx.lineTo(pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f); break; }
+      ctx.lineTo(pts[k][0], pts[k][1]); left -= d;
+    }
+    ctx.stroke();
+  };
+  const end = pr.cb.length - 1, mi = pr.markIdx >= 0 ? pr.markIdx : end;
+  let k0 = 0;
+  while (k0 < mi && Math.hypot(pr.cb[k0][0] - b.p[0], pr.cb[k0][1] - b.p[1]) < R) k0++;
+  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3 * px; ctx.setLineDash([6 * px, 5 * px]);
+  if (k0 < mi) line(pr.cb, k0, mi, Infinity);
+  else { ctx.beginPath(); ctx.moveTo(b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R); ctx.lineTo(pr.cb[mi][0], pr.cb[mi][1]); ctx.stroke(); }
+  ctx.setLineDash([]);
+  if (pr.contact) {
+    const g = pr.contact;
+    ctx.beginPath(); ctx.arc(g[0], g[1], R, 0, 2 * Math.PI); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.3 * px; ctx.stroke();
+    if (S.aids === 'off') return;
+    if (pr.obPath && pr.obPath.length > 1) {
+      ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.lineWidth = 2 * px;
+      line(pr.obPath, 0, pr.obPath.length - 1, L);
+    }
+    if (end > mi) {
+      ctx.strokeStyle = 'rgba(233,196,106,.85)'; ctx.lineWidth = 1.6 * px; ctx.setLineDash([5 * px, 4 * px]);
+      line(pr.cb, mi, end, L); ctx.setLineDash([]);
+    }
+  } else if (end > mi && S.aids !== 'off') {
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.2 * px; ctx.setLineDash([4 * px, 5 * px]);
+    line(pr.cb, mi, end, L); ctx.setLineDash([]);
+  }
+}
+
+function drawAim(b) {
+  const R = S.sim.R, px = 1 / V.s;
+  const pr = prediction();
+  if (pr) { drawPrediction(b, pr); return; }
+  const ray = castRay(b, S.aim);
+  worldTf(ctx);
+  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3 * px; ctx.setLineDash([6 * px, 5 * px]);
+  ctx.beginPath(); ctx.moveTo(b.p[0] + ray.u[0] * R, b.p[1] + ray.u[1] * R); ctx.lineTo(ray.g[0], ray.g[1]); ctx.stroke();
+  ctx.setLineDash([]);
+  if (!ray.hit) return;
+  const g = ray.g;
+  ctx.beginPath(); ctx.arc(g[0], g[1], R, 0, 2 * Math.PI); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.3 * px; ctx.stroke();
+  if (S.aids === 'off') return;
+  if (ray.hit.type === 'ball') {
+    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]);
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2 * px;
+    ctx.beginPath(); ctx.moveTo(o.p[0] + n[0] * R, o.p[1] + n[1] * R); ctx.lineTo(o.p[0] + n[0] * S.params.aimLen, o.p[1] + n[1] * S.params.aimLen); ctx.stroke();
+    const dp = ray.u[0] * n[0] + ray.u[1] * n[1], tg = [ray.u[0] - dp * n[0], ray.u[1] - dp * n[1]], tl = Math.hypot(tg[0], tg[1]);
+    if (tl > 0.02) {
+      ctx.strokeStyle = 'rgba(233,196,106,.65)'; ctx.lineWidth = 1.4 * px;
+      ctx.beginPath(); ctx.moveTo(g[0], g[1]); ctx.lineTo(g[0] + tg[0] / tl * S.params.aimLen, g[1] + tg[1] / tl * S.params.aimLen); ctx.stroke();
+    }
+  } else {
+    const n = ray.hit.n, dp = ray.u[0] * n[0] + ray.u[1] * n[1], rf = [ray.u[0] - 2 * dp * n[0], ray.u[1] - 2 * dp * n[1]];
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.2 * px; ctx.setLineDash([4 * px, 5 * px]);
+    ctx.beginPath(); ctx.moveTo(g[0], g[1]); ctx.lineTo(g[0] + rf[0] * S.params.aimLen, g[1] + rf[1] * S.params.aimLen); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+
+function drawCue(b) {
+  const R = S.sim.R, px = 1 / V.s, u = [Math.cos(S.aim), Math.sin(S.aim)], side = [u[1], -u[0]];
+  const pull = 0.012 + S.power * 0.17, off = S.spin[0] * R;
+  const tip = [b.p[0] - u[0] * (R + pull) + side[0] * off, b.p[1] - u[1] * (R + pull) + side[1] * off];
+  worldTf(ctx);
+  ctx.save(); ctx.translate(tip[0], tip[1]); ctx.rotate(Math.atan2(-u[1], -u[0]));
+  const len = 1.45, poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); };
+  ctx.save(); ctx.translate(0.012, -0.012); poly([[0, -0.006], [len, -0.015], [len, 0.015], [0, 0.006]]); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fill(); ctx.restore();
+  const sg = ctx.createLinearGradient(0, -0.015, 0, 0.015);
+  sg.addColorStop(0, '#9c7a4c'); sg.addColorStop(0.45, '#f3e2bd'); sg.addColorStop(1, '#a5835a');
+  poly([[0.02, -0.0058], [0.98, -0.0098], [0.98, 0.0098], [0.02, 0.0058]]); ctx.fillStyle = sg; ctx.fill();
+  const bg = ctx.createLinearGradient(0, -0.015, 0, 0.015);
+  bg.addColorStop(0, '#1f0f08'); bg.addColorStop(0.45, '#6b3820'); bg.addColorStop(1, '#22110a');
+  poly([[0.98, -0.0098], [len, -0.0148], [len, 0.0148], [0.98, 0.0098]]); ctx.fillStyle = bg; ctx.fill();
+  ctx.fillStyle = '#d8c08a'; ctx.fillRect(1.02, -0.0103, 0.006, 0.0206); ctx.fillRect(1.36, -0.0142, 0.006, 0.0284);
+  ctx.fillStyle = '#f4efe6'; poly([[0.004, -0.0056], [0.02, -0.0058], [0.02, 0.0058], [0.004, 0.0056]]); ctx.fill();
+  ctx.fillStyle = '#3f6fbf'; poly([[0, -0.0054], [0.004, -0.0056], [0.004, 0.0056], [0, 0.0054]]); ctx.fill();
+  ctx.restore();
+  void px;
+}
+
+// ---------- шары ----------
+const AX6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+function decal(b, axis, X, Y, r, draw) {
+  const d = Ph.quatRotate(b.q, axis);
+  if (d[2] < 0.06) return;
+  const [sx, sy] = vecScreen(d[0], d[1]);
+  ctx.save(); ctx.translate(X + sx * r, Y + sy * r);
+  const ra = Math.atan2(sy, sx);
+  ctx.rotate(ra); ctx.scale(Math.max(0.06, d[2]), 1); ctx.rotate(-ra);
+  draw(d);
+  ctx.restore();
+}
+function drawBallAt(b, X, Y, r, alpha) {
+  ctx.globalAlpha = alpha;
+  const red = b.num === 0;
+  const gr = ctx.createRadialGradient(X - r * 0.35, Y - r * 0.4, r * 0.08, X, Y, r * 1.02);
+  if (red) { gr.addColorStop(0, '#ef7383'); gr.addColorStop(0.38, '#b31f37'); gr.addColorStop(1, '#480a13'); }
+  else { gr.addColorStop(0, '#fffdf6'); gr.addColorStop(0.5, '#efe5cf'); gr.addColorStop(1, '#a3957b'); }
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(X, Y, r, 0, 2 * Math.PI); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(X, Y, r * 0.97, 0, 2 * Math.PI); ctx.clip();
+  if (red) {
+    for (const ax of AX6) decal(b, ax, X, Y, r, () => { ctx.beginPath(); ctx.arc(0, 0, r * 0.17, 0, 2 * Math.PI); ctx.fillStyle = 'rgba(255,240,230,.92)'; ctx.fill(); });
+  } else {
+    for (const s of [1, -1]) decal(b, [0, 0, s], X, Y, r, () => {
+      const up = Ph.quatRotate(b.q, [0, s, 0]), [ux, uy] = vecScreen(up[0], up[1]);
+      ctx.rotate(Math.atan2(uy, ux) + Math.PI / 2);
+      ctx.fillStyle = '#21160f'; ctx.font = '700 ' + (r * (b.num > 9 ? 0.82 : 0.95)).toFixed(1) + 'px "Golos Text",system-ui,sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(b.num), 0, r * 0.05);
+      if (b.num === 6 || b.num === 9) ctx.fillRect(-r * 0.22, r * 0.42, r * 0.44, r * 0.08);
+    });
+  }
+  ctx.restore();
+  const sg = ctx.createRadialGradient(X - r * 0.38, Y - r * 0.42, 0, X - r * 0.38, Y - r * 0.42, r * 0.5);
+  sg.addColorStop(0, 'rgba(255,255,255,.85)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(X, Y, r, 0, 2 * Math.PI); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function render() {
+  const sim = S.sim, R = sim.R, r = R * V.s;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(layer, 0, 0);
+  if (S.trails && S.trail.length) {
+    worldTf(ctx); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const cue = S.last ? S.last.sel : -1;
+    S.trail.forEach((pts, i) => {
+      if (pts.length < 2) return;
+      ctx.strokeStyle = i === cue ? 'rgba(255,212,150,.8)' : 'rgba(255,255,255,.33)';
+      ctx.lineWidth = (i === cue ? 2 : 1.4) / V.s;
+      ctx.beginPath(); pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    });
+  }
+  const selB = sim.balls[S.sel];
+  const idle = !S.moving && !S.place && selB && selB.on;
+  if (!S.moving && selB && selB.on && refreshZone()) { drawSpin(); statusLine(); }
+  if (idle) drawAim(selB);
+  ctx.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
+  const now = performance.now();
+  S.pots = S.pots.filter(p => now - p.t0 < p.dur);
+  for (const p of S.pots) {
+    const b = sim.balls[p.id], pk = sim.T.pockets[p.pocket], k = (now - p.t0) / p.dur;
+    const [X, Y] = toScreen(b.p[0] + pk.d[0] * 0.05 * k, b.p[1] + pk.d[1] * 0.05 * k);
+    drawBallAt(b, X, Y, r * (1 - 0.35 * k), 1 - k);
+  }
+  for (const b of sim.balls) {
+    if (!b.on) continue;
+    const [X, Y] = toScreen(b.p[0], b.p[1]);
+    const sh = ctx.createRadialGradient(X + r * 0.25, Y + r * 0.3, r * 0.3, X + r * 0.25, Y + r * 0.3, r * 1.25);
+    sh.addColorStop(0, 'rgba(0,0,0,.45)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(X + r * 0.25, Y + r * 0.3, r * 1.25, 0, 2 * Math.PI); ctx.fill();
+  }
+  for (const b of sim.balls) if (b.on) { const [X, Y] = toScreen(b.p[0], b.p[1]); drawBallAt(b, X, Y, r, 1); }
+  if (!S.moving && selB && selB.on) {
+    const [X, Y] = toScreen(selB.p[0], selB.p[1]);
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(233,196,106,.9)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(X, Y, r * 1.5 + 2, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (idle) drawCue(selB);
+}
+
+// ---------- удар ----------
+function ballSpeed(power) { return S.sim.ballSpeedFor(power); }
+function shotRisk() {
+  const b = S.sim.balls[S.sel];
+  if (!b || !b.on) return { elev: S.sim.P.cueElev, risk: 0, blocker: null };
+  const e = S.sim.cueElevation(S.sel, S.aim, S.spin[0], S.spin[1]);
+  const risk = S.params.miscues ? Ph.miscueRisk(Math.hypot(S.spin[0], S.spin[1]), S.power, e.elevDeg) : 0;
+  return { elev: e.elevDeg, risk, blocker: e.blocker };
+}
+function blockerName(w) { return w === 'rail' ? 'борт' : w === null || w === undefined ? '' : w === 0 ? 'биток' : 'шар ' + w; }
+function shoot() {
+  if (S.moving) { S.ff = true; return; }
+  Snd.init();
+  const b = S.sim.balls[S.sel];
+  if (!b || !b.on) return;
+  refreshZone();
+  S.pre = S.sim.snapshot();
+  const r = shotRisk(), rnd = Ph.mulberry32((S.seed = (S.seed * 48271) % 2147483647));
+  let miscue = null;
+  if (rnd() < r.risk) miscue = Ph.miscueOutcome(S.spin[0], S.spin[1], rnd);
+  S.last = { sel: S.sel, aim: S.aim, power: S.power, spin: S.spin.slice(), elev: r.elev, risk: r.risk, miscue };
+  startShot();
+}
+function startShot() {
+  const L = S.last;
+  S.trail = S.sim.balls.map(b => b.on ? [[b.p[0], b.p[1]]] : []);
+  S.trailT = S.sim.time; S.potted = [];
+  S.info = S.sim.strike(L.sel, L.aim, L.power, L.spin[0], L.spin[1], { elev: L.elev, miscue: L.miscue });
+  S.moving = true; S.ff = false; S.acc = 0; S.hint = false; S.note = '';
+  updateUI();
+}
+function replay() {
+  if (!S.pre || !S.last) return;
+  Snd.init();
+  S.sim.restore(S.pre);
+  S.sel = S.last.sel; S.aim = S.last.aim; S.power = S.last.power; S.spin = S.last.spin.slice();
+  startShot();
+}
+function undo() {
+  if (!S.pre) return;
+  S.moving = false; S.sim.restore(S.pre);
+  S.sel = S.last.sel; S.aim = S.last.aim; S.power = S.last.power; S.spin = S.last.spin.slice();
+  S.trail = []; S.pots = []; S.potted = []; S.info = null;
+  updateUI();
+}
+function recordTrail() {
+  S.trailT = S.sim.time;
+  S.sim.balls.forEach((b, i) => {
+    if (!b.on || !S.trail[i]) return;
+    const t = S.trail[i], l = t[t.length - 1];
+    if (!l || Math.hypot(b.p[0] - l[0], b.p[1] - l[1]) > 0.003) t.push([b.p[0], b.p[1]]);
+  });
+}
+function drainEvents() {
+  const ev = S.sim.events; S.sim.events = [];
+  let n = 0;
+  for (const e of ev) {
+    if (e.type === 'pocket') {
+      S.potted.push({ num: S.sim.balls[e.i].num, pocket: e.pocket });
+      S.pots.push({ id: e.i, pocket: e.pocket, t0: performance.now(), dur: S.slow ? 1200 : 320 });
+    }
+    if (!S.sound || n++ > 8) continue;
+    if (e.type === 'ball') Snd.ball(e.speed);
+    else if (e.type === 'cushion') Snd.cushion(e.speed, e.jaw);
+    else if (e.type === 'pocket') Snd.pocket(e.speed);
+    else if (e.type === 'cue') { if (e.miscue) Snd.miscue(); else Snd.cue(e.speed); }
+  }
+}
+function endShot() {
+  S.moving = false; S.ff = false;
+  S.sim.settle(); recordTrail();
+  const b = S.sim.balls[S.sel];
+  if (!b || !b.on) {
+    const red = S.sim.balls.find(x => x.on && x.num === 0), any = S.sim.balls.find(x => x.on);
+    if (red || any) S.sel = (red || any).id;
+  }
+  updateUI();
+}
+
+let lastTs = 0;
+function frame(ts) {
+  const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)); lastTs = ts;
+  if (S.moving) {
+    S.acc += dt * (S.ff ? 8 : S.slow ? 0.2 : 1);
+    let n = 0;
+    while (S.acc >= Ph.DT && n < 800) {
+      S.sim.advance(Ph.DT); S.acc -= Ph.DT; n++;
+      if (S.sim.time - S.trailT >= 0.008) recordTrail();
+    }
+    if (n >= 800) S.acc = 0;
+    drainEvents();
+    if (!S.sim.isMoving()) endShot(); else statusLine();
+    S.dirty = true;
+  }
+  if (S.pots.length) S.dirty = true;
+  if (S.dirty) { S.dirty = false; render(); }
+  requestAnimationFrame(frame);
+}
+
+// ---------- интерфейс ----------
+const POCKET = ['угловая', 'угловая', 'угловая', 'угловая', 'средняя', 'средняя'];
+function spinText(short) {
+  const a = S.spin[0] * 34, b = S.spin[1] * 34, out = [];
+  if (Math.abs(b) >= 0.5) out.push((b > 0 ? 'накат ' : 'оттяжка ') + Math.round(Math.abs(b)) + ' мм');
+  if (Math.abs(a) >= 0.5) out.push((a > 0 ? 'правый винт ' : 'левый винт ') + Math.round(Math.abs(a)) + ' мм');
+  if (!out.length) out.push('в центр');
+  return out.join(short ? ', ' : '<br>');
+}
+function statusLine() {
+  const sim = S.sim, b = sim.balls[S.sel];
+  const who = !b ? '—' : b.num === 0 ? 'битком' : 'шаром ' + b.num;
+  const v = ballSpeed(S.power), r = S.moving ? null : shotRisk();
+  let warn = '';
+  if (r && r.elev > S.sim.P.cueElev + 3) warn += ', кий поднят на ~' + Math.round(r.elev) + '°' + (r.blocker !== null ? ' (мешает ' + blockerName(r.blocker) + ')' : '');
+  const z = S.zone;
+  if (!S.moving && z && z.limited) warn += z.steep ? ', удар «с горы»: только верх шара' : ', низ шара закрыт' + (r && r.elev > S.sim.P.cueElev + 3 ? '' : ' (' + blockerName(z.blocker) + ')');
+  if (r && r.risk >= 0.01) warn += ', <b class="risk">риск кикса ' + Math.round(r.risk * 100) + '&nbsp;%</b>';
+  $('st1').innerHTML = 'Бьём <b>' + who + '</b>, сила <b>' + Math.round(S.power * 100) + '&nbsp;%</b>, шар <b>' + fmt(v, 2) + '&nbsp;м/с</b>, ' + spinText(true) + warn;
+  let s2 = '';
+  if (S.moving && S.last) {
+    const cb = sim.balls[S.last.sel], st = sim.ballState(cb);
+    s2 = cb.on ? 'Биток ' + (st === 1 ? 'скользит' : st === 2 ? 'катится' : 'стоит') + ', ' + fmt(Math.hypot(cb.v[0], cb.v[1]), 2) + ' м/с' : 'Биток в лузе';
+  } else if (S.place) {
+    s2 = 'Перетаскивайте шары. Унесите шар за борт, чтобы убрать его со стола.';
+  } else if (S.note) {
+    s2 = S.note;
+  } else if (S.info) {
+    s2 = (S.info.miscue ? 'Кикс! Наклейка соскользнула (риск был ' + Math.round(S.last.risk * 100) + ' %). ' : '') +
+      'Последний удар: шар ' + fmt(S.info.ballSpeed, 2) + ' м/с' + (Math.abs(S.info.squirtDeg) > 0.05 ? ', снос от винта ' + fmt(Math.abs(S.info.squirtDeg), 2) + '°' : '') +
+      (S.info.elevDeg > S.sim.P.cueElev + 3 ? ', кий ' + Math.round(S.info.elevDeg) + '°' : '') +
+      (S.potted.length ? '. Забиты: ' + S.potted.map(p => (p.num === 0 ? 'биток' : p.num) + ' (' + POCKET[p.pocket] + ')').join(', ') : '. Ничего не забито');
+  } else if (S.hint) {
+    s2 = 'Тяните по столу — прицел. Тап по шару — целиться в него, двойной тап — бить этим шаром.';
+  }
+  $('st2').textContent = s2;
+}
+function drawPower() {
+  const el = $('power'), vertical = el.clientHeight > el.clientWidth;
+  const f = $('powerFill'), pc = (S.power * 100).toFixed(1) + '%';
+  f.style.cssText = vertical
+    ? 'left:0;right:0;bottom:0;top:auto;width:auto;height:' + pc + ';border-radius:0 0 11px 11px;background:linear-gradient(to top,#5c0f1a,#c42a40)'
+    : 'left:0;top:0;bottom:0;right:auto;height:auto;width:' + pc + ';border-radius:11px 0 0 11px;background:linear-gradient(to right,#5c0f1a,#c42a40)';
+  $('powerText').innerHTML = Math.round(S.power * 100) + '&nbsp;%<small>' + fmt(ballSpeed(S.power), 1) + ' м/с</small>';
+  el.setAttribute('aria-valuenow', String(Math.round(S.power * 100)));
+}
+const spc = $('spin'), sctx = spc.getContext('2d');
+function drawSpin() {
+  const w = spc.clientWidth;
+  if (w < 10) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const pxw = Math.round(w * dpr);
+  if (spc.width !== pxw || spc.height !== pxw) { spc.width = pxw; spc.height = pxw; }
+  const g = sctx, c = w / 2, rad = c - 2;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, w);
+  const b = S.sim.balls[S.sel], red = b && b.num === 0;
+  const gr = g.createRadialGradient(c - rad * 0.3, c - rad * 0.35, rad * 0.1, c, c, rad);
+  if (red) { gr.addColorStop(0, '#e2576b'); gr.addColorStop(1, '#6d1020'); } else { gr.addColorStop(0, '#fffaf0'); gr.addColorStop(1, '#cbbd9f'); }
+  g.fillStyle = gr; g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.fill();
+  const ring = (mm) => rad * (mm / 34) / MAXOFF;
+  // кольцо у края: 16–17 мм — небольшой риск кикса на силе
+  if (S.params.miscues) {
+    g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.arc(c, c, rad * Ph.MISCUE_SAFE / MAXOFF, 0, 2 * Math.PI, true);
+    g.fillStyle = red ? 'rgba(40,8,14,.45)' : 'rgba(170,25,45,.5)'; g.fill('evenodd');
+    g.save(); g.setLineDash([3, 3]); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(c, c, rad * Ph.MISCUE_SAFE / MAXOFF, 0, 2 * Math.PI); g.stroke(); g.restore();
+  }
+  g.strokeStyle = red ? 'rgba(255,255,255,.35)' : 'rgba(60,40,20,.35)'; g.lineWidth = 1;
+  for (const mm of [5, 10, 15]) { g.beginPath(); g.arc(c, c, ring(mm), 0, 2 * Math.PI); g.stroke(); }
+  g.beginPath(); g.moveTo(c - rad, c); g.lineTo(c + rad, c); g.moveTo(c, c - rad); g.lineTo(c, c + rad); g.stroke();
+  // недоступная часть шара: кий туда не провести (борт или шары позади)
+  const z = S.zone;
+  if (z && z.limited) {
+    const X = (a) => c + a / MAXOFF * rad, Y = (bb) => c - bb / MAXOFF * rad, n = z.bmin.length - 1;
+    const blocked = new Path2D();
+    blocked.moveTo(X(z.a0) - 2, c + rad + 2);
+    for (let k = 0; k <= n; k++) blocked.lineTo(X(z.a0 + k * z.da), Y(isFinite(z.bmin[k]) ? z.bmin[k] : MAXOFF * 1.3));
+    blocked.lineTo(X(z.a0 + n * z.da) + 2, c + rad + 2); blocked.closePath();
+    g.save(); g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.clip();
+    g.fillStyle = 'rgba(24,17,12,.78)'; g.fill(blocked);
+    g.clip(blocked);
+    g.strokeStyle = 'rgba(239,230,214,.16)'; g.lineWidth = 1;
+    g.beginPath(); for (let t = -w; t < 2 * w; t += 6) { g.moveTo(t, 0); g.lineTo(t + w, w); } g.stroke();
+    g.restore();
+    g.save(); g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.clip();
+    g.beginPath(); let st = false;
+    for (let k = 0; k <= n; k++) { if (!isFinite(z.bmin[k])) { st = false; continue; } const px = X(z.a0 + k * z.da), py = Y(z.bmin[k]); if (st) g.lineTo(px, py); else { g.moveTo(px, py); st = true; } }
+    g.strokeStyle = 'rgba(233,196,106,.9)'; g.lineWidth = 1.5; g.stroke();
+    g.restore();
+  }
+  const x = c + S.spin[0] / MAXOFF * rad, y = c - S.spin[1] / MAXOFF * rad;
+  g.fillStyle = '#3f6fbf'; g.beginPath(); g.arc(x, y, Math.max(5, rad * 0.11), 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+  let read = spinText(false);
+  if (z && z.limited) read += '<br><span class="zn">' + (z.steep ? 'с горы: только верх' : 'ниже мешает ' + blockerName(z.blocker)) + '</span>';
+  $('spinRead').innerHTML = read;
+}
+function updateUI() {
+  $('bPlace').setAttribute('aria-pressed', String(S.place));
+  $('bSlow').setAttribute('aria-pressed', String(S.slow));
+  $('bTrails').setAttribute('aria-pressed', String(S.trails));
+  $('bAids').setAttribute('aria-pressed', String(S.aids !== 'off'));
+  $('bAids').textContent = 'Линии: ' + (S.aids === 'phys' ? 'физика' : S.aids === 'geom' ? 'геометрия' : 'нет');
+  $('bSound').setAttribute('aria-pressed', String(S.sound));
+  const sb = $('bShoot');
+  sb.textContent = S.moving ? 'Быстрее' : 'Удар';
+  sb.dataset.state = S.moving ? 'moving' : '';
+  drawPower(); drawSpin(); statusLine();
+  S.dirty = true;
+}
+
+// ---------- ввод на столе ----------
+let ptr = null, lastTap = { t: 0, ball: -1 };
+function localXY(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function pickBall(w) {
+  const R = S.sim.R, lim = Math.max(1.3 * R, 22 / V.s);
+  let best = -1, bd = lim;
+  for (const b of S.sim.balls) { if (!b.on) continue; const d = Math.hypot(b.p[0] - w[0], b.p[1] - w[1]); if (d < bd) { bd = d; best = b.id; } }
+  return best;
+}
+function aimAt(w) {
+  const b = S.sim.balls[S.sel];
+  if (!b || !b.on) return;
+  if (Math.hypot(w[0] - b.p[0], w[1] - b.p[1]) < 0.01) return;
+  S.aim = Math.atan2(w[1] - b.p[1], w[0] - b.p[0]);
+}
+function dropBall(i) {
+  const sim = S.sim, b = sim.balls[i], T = sim.T, R = sim.R, m = T.Dc + 0.0005;
+  if (Math.abs(b.p[0]) > T.L / 2 + 0.03 || Math.abs(b.p[1]) > T.W / 2 + 0.03) {
+    b.on = false; b.pocket = -1;
+    if (S.sel === i) { const o = sim.balls.find(x => x.on); if (o) S.sel = o.id; }
+    return;
+  }
+  for (let it = 0; it < 30; it++) {
+    b.p[0] = Math.max(-T.L / 2 + m, Math.min(T.L / 2 - m, b.p[0]));
+    b.p[1] = Math.max(-T.W / 2 + m, Math.min(T.W / 2 - m, b.p[1]));
+    let moved = false;
+    for (const o of sim.balls) {
+      if (!o.on || o === b) continue;
+      const dx = b.p[0] - o.p[0], dy = b.p[1] - o.p[1], d = Math.hypot(dx, dy);
+      if (d < 2 * R + 0.0002) { const n = d > 1e-9 ? [dx / d, dy / d] : [1, 0]; b.p[0] = o.p[0] + n[0] * (2 * R + 0.0003); b.p[1] = o.p[1] + n[1] * (2 * R + 0.0003); moved = true; }
+    }
+    if (!moved) break;
+  }
+  S.pre = null;
+}
+cv.addEventListener('pointerdown', (e) => {
+  if (S.moving) return;
+  Snd.init();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  const [X, Y] = localXY(e), w = toWorld(X, Y);
+  ptr = { id: e.pointerId, X, Y, moved: false, ball: pickBall(w) };
+  if (S.place && ptr.ball >= 0) S.drag = ptr.ball;
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const [X, Y] = localXY(e), w = toWorld(X, Y);
+  if (!ptr.moved && Math.hypot(X - ptr.X, Y - ptr.Y) > 6) ptr.moved = true;
+  if (!ptr.moved) return;
+  if (S.place) { if (S.drag != null) { const b = S.sim.balls[S.drag]; b.p = [w[0], w[1]]; } }
+  else aimAt(w);
+  S.dirty = true;
+});
+cv.addEventListener('pointerup', (e) => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const [X, Y] = localXY(e), w = toWorld(X, Y);
+  if (S.place) { if (S.drag != null) dropBall(S.drag); S.drag = null; }
+  else if (!ptr.moved) {
+    const now = performance.now();
+    if (ptr.ball >= 0 && ptr.ball !== S.sel) {
+      if (lastTap.ball === ptr.ball && now - lastTap.t < 450) { S.sel = ptr.ball; lastTap = { t: 0, ball: -1 }; }
+      else { aimAt(S.sim.balls[ptr.ball].p); lastTap = { t: now, ball: ptr.ball }; }
+    } else if (ptr.ball < 0) aimAt(w);
+  }
+  ptr = null; updateUI();
+});
+cv.addEventListener('pointercancel', () => { ptr = null; S.drag = null; });
+cv.addEventListener('wheel', (e) => { if (S.moving || S.place) return; e.preventDefault(); S.aim += e.deltaY * 0.00012; S.dirty = true; }, { passive: false });
+
+// ---------- точка удара, сила, наводка ----------
+let spinTap = 0;
+function spinFrom(e) {
+  const r = spc.getBoundingClientRect(), c = r.width / 2;
+  const a = (e.clientX - r.left - c) / c * MAXOFF, b = -(e.clientY - r.top - c) / c * MAXOFF;
+  refreshZone();
+  S.spin = clampSpin(a, b); drawSpin(); drawPower(); statusLine(); S.dirty = true;
+}
+spc.addEventListener('pointerdown', (e) => {
+  const now = performance.now();
+  if (now - spinTap < 350) { refreshZone(); S.spin = clampSpin(0, 0); spinTap = 0; updateUI(); return; }
+  spinTap = now;
+  try { spc.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  spinFrom(e);
+});
+spc.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') { if (spc.hasPointerCapture && spc.hasPointerCapture(e.pointerId)) spinFrom(e); } });
+spc.addEventListener('keydown', (e) => {
+  const st = 0.5 / 34, k = { ArrowUp: [0, st], ArrowDown: [0, -st], ArrowLeft: [-st, 0], ArrowRight: [st, 0] }[e.key];
+  if (!k) return;
+  e.preventDefault(); e.stopPropagation();
+  refreshZone();
+  S.spin = clampSpin(S.spin[0] + k[0] * 2, S.spin[1] + k[1] * 2);
+  updateUI();
+});
+const pw = $('power');
+function powerFrom(e) {
+  const r = pw.getBoundingClientRect(), vertical = r.height > r.width;
+  const v = vertical ? 1 - (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+  S.power = Math.max(0, Math.min(1, v)); drawPower(); statusLine(); S.dirty = true;
+}
+pw.addEventListener('pointerdown', (e) => { try { pw.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } powerFrom(e); });
+pw.addEventListener('pointermove', (e) => { if (pw.hasPointerCapture && pw.hasPointerCapture(e.pointerId)) powerFrom(e); });
+pw.addEventListener('keydown', (e) => {
+  const k = { ArrowUp: 0.01, ArrowRight: 0.01, ArrowDown: -0.01, ArrowLeft: -0.01 }[e.key];
+  if (k === undefined) return;
+  e.preventDefault(); e.stopPropagation(); S.power = Math.max(0, Math.min(1, S.power + k)); updateUI();
+});
+const fine = $('fine');
+let fineX = null;
+fine.addEventListener('pointerdown', (e) => { fineX = e.clientX; try { fine.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } });
+fine.addEventListener('pointermove', (e) => { if (fineX === null) return; S.aim -= (e.clientX - fineX) * 0.0003 * (V.portrait ? -1 : 1); fineX = e.clientX; S.dirty = true; });
+fine.addEventListener('pointerup', () => { fineX = null; });
+fine.addEventListener('pointercancel', () => { fineX = null; });
+fine.addEventListener('keydown', (e) => {
+  const k = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+  if (!k) return;
+  e.preventDefault(); e.stopPropagation(); S.aim += k * 0.0005; S.dirty = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.key === ' ') { e.preventDefault(); shoot(); return; }
+  if (S.moving) return;
+  const step = e.shiftKey ? Math.PI / 180 : 0.0006;
+  if (e.key === 'ArrowLeft') { S.aim += step; S.dirty = true; }
+  else if (e.key === 'ArrowRight') { S.aim -= step; S.dirty = true; }
+  else if (e.key === 'ArrowUp') { S.power = Math.min(1, S.power + 0.01); updateUI(); }
+  else if (e.key === 'ArrowDown') { S.power = Math.max(0, S.power - 0.01); updateUI(); }
+  else if (e.key === 'z' || e.key === 'я') undo();
+  else if (e.key === 'r' || e.key === 'к') replay();
+  else return;
+  e.preventDefault();
+});
+
+// ---------- кнопки ----------
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1600); }
+$('bShoot').addEventListener('click', shoot);
+$('bRack').addEventListener('click', () => setup('rack'));
+$('bUndo').addEventListener('click', undo);
+$('bReplay').addEventListener('click', replay);
+$('bPlace').addEventListener('click', () => { if (S.moving) return; S.place = !S.place; updateUI(); });
+$('bSlow').addEventListener('click', () => { S.slow = !S.slow; updateUI(); });
+$('bTrails').addEventListener('click', () => { S.trails = !S.trails; updateUI(); });
+$('bAids').addEventListener('click', () => {
+  S.aids = S.aids === 'phys' ? 'geom' : S.aids === 'geom' ? 'off' : 'phys';
+  toast(S.aids === 'phys' ? 'Линии по физике: начало пути с учётом силы и винта' : S.aids === 'geom' ? 'Линии по геометрии: касательная без учёта винта' : 'Линии выключены');
+  updateUI();
+});
+$('bSound').addEventListener('click', () => { S.sound = !S.sound; if (S.sound) Snd.init(); updateUI(); });
+
+const menu = $('menu');
+menu.innerHTML = PRESETS.map(p => '<button role="menuitem" data-p="' + p[0] + '">' + p[1] + '</button>').join('');
+function closeMenu() { menu.classList.remove('open'); $('bPresets').setAttribute('aria-expanded', 'false'); }
+$('bPresets').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (menu.classList.contains('open')) { closeMenu(); return; }
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.left = Math.min(r.left, window.innerWidth - 250) + 'px'; menu.style.top = (r.bottom + 6) + 'px';
+  menu.classList.add('open'); e.currentTarget.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button').focus();
+});
+menu.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; closeMenu(); setup(b.dataset.p); });
+document.addEventListener('click', (e) => { if (!menu.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(); $('lab').classList.remove('open'); } });
+
+// ---------- панель физики ----------
+const lab = $('lab');
+function rowValue(it) { return fmt(S.params[it.k] * (it.scale || 1), it.d) + (it.unit ? ' ' + it.unit : ''); }
+$('params').innerHTML = GROUPS.map(g => '<h3>' + g.title + '</h3>' + g.items.map(it => it.toggle
+  ? '<div class="row"><label for="p_' + it.k + '">' + it.label + '</label><input type="checkbox" class="chk" id="p_' + it.k + '">' + (it.hint ? '<div class="hint">' + it.hint + '</div>' : '') + '</div>'
+  : '<div class="row"><label for="p_' + it.k + '">' + it.label + '</label><output id="o_' + it.k + '"></output>' +
+  '<input type="range" id="p_' + it.k + '" min="' + it.min + '" max="' + it.max + '" step="' + it.step + '">' +
+  (it.hint ? '<div class="hint">' + it.hint + '</div>' : '') + '</div>').join('')).join('');
+const ITEMS = GROUPS.flatMap(g => g.items);
+function syncRows() {
+  for (const it of ITEMS) {
+    if (it.toggle) { $('p_' + it.k).checked = !!S.params[it.k]; continue; }
+    $('p_' + it.k).value = String(S.params[it.k]); $('o_' + it.k).textContent = rowValue(it);
+  }
+}
+function applyParams() { S.sim.setParams(S.params); S.scratch.setParams(S.params); S.paramVer++; clampBalls(); saveParams(); resize(); updateUI(); }
+for (const it of ITEMS) {
+  $('p_' + it.k).addEventListener(it.toggle ? 'change' : 'input', (e) => {
+    if (it.toggle) S.params[it.k] = e.target.checked;
+    else { S.params[it.k] = parseFloat(e.target.value); $('o_' + it.k).textContent = rowValue(it); }
+    applyParams();
+  });
+}
+$('bLab').addEventListener('click', () => { lab.classList.add('open'); $('bLab').setAttribute('aria-expanded', 'true'); });
+$('bLabClose').addEventListener('click', () => { lab.classList.remove('open'); $('bLab').setAttribute('aria-expanded', 'false'); });
+$('bReset').addEventListener('click', () => { S.params = Object.assign(Ph.defaultParams(), { miscues: true, aimLen: AIM_LEN }); syncRows(); applyParams(); toast('Значения по умолчанию'); });
+$('bCopy').addEventListener('click', () => {
+  const out = {};
+  for (const it of ITEMS) out[it.k] = it.toggle ? !!S.params[it.k] : +S.params[it.k].toFixed(5);
+  const txt = JSON.stringify(out, null, 1);
+  const area = $('copyArea');
+  area.value = txt;
+  const fallback = () => { area.style.display = 'block'; area.focus(); area.select(); toast('Выделите текст и скопируйте'); };
+  try { navigator.clipboard.writeText(txt).then(() => toast('Настройки скопированы — пришлите их мне'), fallback); } catch (err) { fallback(); }
+});
+
+// ---------- запуск ----------
+const roStage = new ResizeObserver(() => resize());
+roStage.observe($('cwrap'));
+const roCtl = new ResizeObserver(() => { drawSpin(); drawPower(); });
+roCtl.observe($('ctl'));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { S.dirty = true; drawSpin(); });
+window.claude?.hot?.snapshot?.(() => ({ snap: S.sim.snapshot(), sel: S.sel, aim: S.aim, power: S.power, spin: S.spin }));
+function start(data) {
+  syncRows();
+  if (data && data.snap && data.snap.balls && data.snap.balls.length) {
+    S.sim.restore(data.snap); S.sel = data.sel || 0; S.aim = data.aim || 0; S.power = data.power ?? 0.45; S.spin = data.spin || [0, 0];
+    resize(); updateUI();
+  } else setup('rack');
+  requestAnimationFrame((t) => { lastTs = t; frame(t); });
+}
+window.PyramidLab = { S, setup, shoot, replay, undo };
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+}

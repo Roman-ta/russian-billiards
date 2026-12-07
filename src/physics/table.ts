@@ -14,10 +14,18 @@ export interface Arc { c: Vec2; r: number }
 export interface Jaw { C: Vec2; A: Vec2; B: Vec2; E: Vec2; f: Vec2; nf: Vec2; nRail: Vec2; r: number }
 interface JawLocal extends Jaw { dC: number }
 /**
- * Луза: K — угол стола (или середина борта), d — направление в лузу, q — поперёк;
- * fall — где начинается провал вдоль d, half — полуширина провала.
+ * Борт стола: 0 — длинный при y = +W/2, 1 — длинный при y = −W/2,
+ * 2 — задний короткий (x = +L/2, у пирамиды), 3 — передний короткий (x = −L/2, у дома).
+ * Длинный борт со средней лузой — один борт; губка относится к своему борту.
  */
-export interface Pocket { kind: 'corner' | 'side'; K: Vec2; d: Vec2; q: Vec2; fall: number; half: number; jaws: [Jaw, Jaw] }
+export type RailId = 0 | 1 | 2 | 3;
+/**
+ * Луза: K — угол стола (или середина борта), d — направление в лузу, q — поперёк;
+ * fall — где начинается провал вдоль d, half — полуширина провала; jawRails — к каким бортам относятся губки.
+ */
+export interface Pocket {
+  kind: 'corner' | 'side'; K: Vec2; d: Vec2; q: Vec2; fall: number; half: number; jaws: [Jaw, Jaw]; jawRails: [RailId, RailId];
+}
 /** Кусок резины между лузами (для отрисовки) */
 export interface Piece { j1: Jaw; j2: Jaw; n: Vec2 }
 
@@ -28,6 +36,8 @@ export interface Table {
   /** Угол касания резины выше центра шара (модель Han) */
   sinT: number; cosT: number;
   segs: Seg[]; arcs: Arc[]; pockets: Pocket[]; pieces: Piece[];
+  /** К какому борту относится каждый отрезок и каждое закругление губки */
+  segRail: RailId[]; arcRail: RailId[];
   cushionDepth: number; railWidth: number;
 }
 
@@ -88,7 +98,7 @@ export function buildTable(P: PhysicsParams): Table {
     corner[sx + ',' + sy] = { long: jl, short: js };
     const d: Vec2 = [sx * Math.SQRT1_2, sy * Math.SQRT1_2];
     pockets.push({ kind: 'corner', K, d, q: [-d[1], d[0]], fall: cj.dC + P.cornerShelf,
-      half: P.cornerMouth / 2 + 0.06, jaws: [jl, js] });
+      half: P.cornerMouth / 2 + 0.06, jaws: [jl, js], jawRails: [sy === 1 ? 0 : 1, sx === 1 ? 2 : 3] });
   }
   const sj = sideJawLocal(P);
   const side: Record<string, { right: Jaw; left: Jaw }> = {};
@@ -97,8 +107,9 @@ export function buildTable(P: PhysicsParams): Table {
     const jr = placeJaw(sj, K, (v) => [v[0], sy * v[1]]);
     const jlf = placeJaw(sj, K, (v) => [-v[0], sy * v[1]]);
     side[String(sy)] = { right: jr, left: jlf };
+    const rail: RailId = sy === 1 ? 0 : 1;
     pockets.push({ kind: 'side', K, d: [0, sy], q: [1, 0], fall: sj.dC + P.sideShelf,
-      half: P.sideMouth / 2 + 0.06, jaws: [jlf, jr] });
+      half: P.sideMouth / 2 + 0.06, jaws: [jlf, jr], jawRails: [rail, rail] });
   }
 
   // Носики бортов: первые 6 отрезков — борта, дальше — грани губок
@@ -109,12 +120,14 @@ export function buildTable(P: PhysicsParams): Table {
   for (const sx of [1, -1] as const) {
     segs.push(makeSeg(corner[sx + ',-1'].short.A, corner[sx + ',1'].short.A, [-sx, 0]));
   }
+  const segRail: RailId[] = [0, 0, 1, 1, 2, 3], arcRail: RailId[] = [];
   // Губки: закругление + грань
   for (const pk of pockets) {
-    for (const j of pk.jaws) {
+    pk.jaws.forEach((j, k) => {
       arcs.push({ c: j.C, r: j.r });
       segs.push(makeSeg(j.B, j.E, j.nf));
-    }
+      arcRail.push(pk.jawRails[k]); segRail.push(pk.jawRails[k]);
+    });
   }
   // Куски резины между лузами (для отрисовки)
   const pieces: Piece[] = [];
@@ -123,7 +136,7 @@ export function buildTable(P: PhysicsParams): Table {
     pieces.push({ j1: side[String(sy)].right, j2: corner['1,' + sy].long, n: [0, -sy] });
   }
   for (const sx of [1, -1] as const) pieces.push({ j1: corner[sx + ',-1'].short, j2: corner[sx + ',1'].short, n: [-sx, 0] });
-  return { L, W, R, Dc, sinT, cosT, segs, arcs, pockets, pieces, cushionDepth: 0.05, railWidth: 0.11 };
+  return { L, W, R, Dc, sinT, cosT, segs, arcs, pockets, pieces, segRail, arcRail, cushionDepth: 0.05, railWidth: 0.11 };
 }
 
 /** Число отрезков-бортов в начале списка segs (остальные — грани губок) */

@@ -85,4 +85,71 @@ button{font:inherit;color:inherit}
 #menu button:hover,#menu button:focus-visible{background:#3a2a1c;outline:none}
 #toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;background:#000c;color:var(--ink);padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
 #toast.show{opacity:1}
+#app.game .lab-only{display:none}
+#app:not(.game) .game-only{display:none}
+#score{display:flex;align-items:center;gap:6px;flex:0 1 auto;margin-right:auto;font-size:14px}
+#score .pl{display:flex;align-items:center;gap:8px;flex:0 1 auto;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2)}
+#score .pl.on{border-color:var(--focus);box-shadow:inset 0 0 0 1px var(--focus)}
+#score .pl b{flex:none;font-size:18px;font-variant-numeric:tabular-nums;min-width:1.2em;text-align:right}
+#score .nm{max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#score .meta{flex:none;color:var(--muted);font-size:13px;white-space:nowrap;margin-left:2px}
+/* строка хода — узкая плашка над верхним бортом, сукно не закрывает и касания пропускает */
+#prompt{position:absolute;left:50%;top:6px;transform:translateX(-50%);max-width:calc(100% - 16px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(23,17,13,.88);border:1px solid var(--edge);border-radius:999px;padding:4px 14px;font-size:14px;line-height:20px;z-index:3;pointer-events:none}
+#prompt:empty{display:none}
+#prompt b{font-weight:700;color:#fff}
+/* выбор после нарушения и конец партии — на месте приборов удара, стол остаётся открытым */
+#ctl{position:relative}
+#decide{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;justify-content:center;gap:12px;padding:12px;background:var(--panel);border-left:1px solid var(--edge)}
+#decide:not(:empty){display:flex}
+#decide p{margin:0;font-size:15px;text-wrap:pretty}
+#decide b{color:#fff}
+#decide .why{display:block;margin-bottom:6px;color:var(--muted);font-size:14px}
+#decide .acts{display:grid;grid-template-columns:1fr;gap:8px}
+#decide .acts button{min-height:48px;padding:6px 10px;border:1px solid var(--edge);border-radius:12px;background:var(--panel2);font-weight:600;font-size:15px;line-height:1.2;cursor:pointer}
+#decide .acts button.main{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:inset 0 -3px 0 #5c0f1a}
+#decide .acts button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#app.game ~ #toast{top:104px}
+.big:disabled{background:#3a2a1c;color:var(--muted);box-shadow:none;cursor:default}
+#home{position:fixed;inset:0;z-index:30;display:none;place-items:center;background:rgba(10,7,5,.8);backdrop-filter:blur(3px);padding:16px;overflow:auto}
+#home.open{display:grid}
+.card{width:min(440px,100%);background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.card h1{font-size:32px;line-height:1.05;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+.card .sub{margin:0 0 16px;color:var(--muted)}
+.names{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.names label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.card input[type=text]{height:44px;border-radius:10px;border:1px solid var(--edge);background:#120d0a;color:var(--ink);font:inherit;font-size:16px;padding:0 12px}
+.card input[type=text]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+fieldset{border:0;padding:0;margin:0}
+legend{font-size:14px;color:var(--muted);padding:0}
+.seg{display:flex;gap:6px;margin:4px 0 12px}
+.seg label{flex:1;display:block;position:relative}
+.seg input{position:absolute;opacity:0;inset:0}
+.seg span{display:grid;place-items:center;min-height:44px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2);font-weight:600;color:var(--ink);cursor:pointer;text-align:center;padding:4px 8px;font-size:14px;line-height:1.25}
+.seg input:checked+span{border-color:var(--focus);background:#3a2a1c}
+.seg input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
+.card .big{width:100%;height:56px;margin-top:6px;font-size:18px}
+#bResume{margin:0 0 14px}
+.opts{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--edge)}
+.opt{display:grid;gap:4px}
+.ol{font-size:14px;color:var(--muted)}
+.opt .seg{margin:0}
+.opt .seg span{min-height:40px;font-size:13px}
+.card .links{display:flex;gap:8px;margin-top:12px}
+.card .links .tb{flex:1}
+@media (orientation:portrait),(max-width:640px){
+#bHome .lg{display:none}
+#app.game #bAids,#app.game #bSound{display:none}
+#score .pl{padding:0 10px;gap:6px}
+#decide{inset:auto 0 0 0;min-height:100%;border-left:0;border-top:1px solid var(--edge);padding:10px max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));gap:10px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+#decide .acts{grid-template-columns:1fr 1fr}
+#decide .acts button:only-child{grid-column:1/-1}
+#decide .acts button{min-height:44px;font-size:14px}
+#prompt{font-size:13px;padding:3px 12px}
+#app.deciding #status{visibility:hidden}
+}
+@media (orientation:landscape) and (max-height:540px){
+#decide{gap:8px;padding:8px}
+#decide p{font-size:14px}
+#decide .acts button{min-height:40px;font-size:14px}
+}
 @media (prefers-reduced-motion:reduce){#lab{transition:none}}

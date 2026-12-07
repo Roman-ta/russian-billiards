@@ -1,6 +1,9 @@
 // Лаборатория физики: вид стола сверху, удар, панель параметров. Инструмент для настройки физики с чемпионом;
 // игровой экран будет отдельным. Код пока на JavaScript, физика — из TypeScript-ядра.
 import * as Ph from '../physics/index.ts';
+import * as Game from '../game/index.ts';
+import { Capacitor } from '@capacitor/core';
+import { App as NativeApp } from '@capacitor/app';
 import './lab.css';
 
 {
@@ -76,6 +79,9 @@ const S = {
 };
 S.sim = new Ph.Sim(S.params);
 S.scratch = new Ph.Sim(S.params);
+// партия: match — ход партии (null — режим лаборатории), rec — запись идущего удара для судейства
+const G = { match: null, rec: null, opts: null, dragCue: false, tapHint: true };
+const canShoot = () => !G.match || G.match.phase === 'break' || G.match.phase === 'play';
 
 // ---------- звук (синтез; настоящие звуки запишем в клубе) ----------
 const Snd = {
@@ -663,8 +669,9 @@ function render() {
     });
   }
   const selB = sim.balls[S.sel];
-  const idle = !S.moving && !S.place && selB && selB.on;
+  const idle = !S.moving && !S.place && selB && selB.on && canShoot();
   if (!S.moving && selB && selB.on && refreshZone()) { drawSpin(); statusLine(); }
+  if (G.match && G.match.phase === 'break' && !S.moving) drawKitchen();
   if (idle) drawAim(selB);
   ctx.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
   const now = performance.now();
@@ -682,7 +689,12 @@ function render() {
     ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(X + r * 0.25, Y + r * 0.3, r * 1.25, 0, 2 * Math.PI); ctx.fill();
   }
   for (const b of sim.balls) if (b.on) { const [X, Y] = toScreen(b.p[0], b.p[1]); drawBallAt(b, X, Y, r, 1); }
-  if (!S.moving && selB && selB.on) {
+  if (G.match && G.match.phase === 'penalty') {
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(239,230,214,.8)'; ctx.lineWidth = 1.5;
+    for (const b of sim.balls) if (b.on) { const [X, Y] = toScreen(b.p[0], b.p[1]); ctx.beginPath(); ctx.arc(X, Y, r * 1.45 + 2, 0, 2 * Math.PI); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  if (!S.moving && selB && selB.on && canShoot()) {
     const [X, Y] = toScreen(selB.p[0], selB.p[1]);
     ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(233,196,106,.9)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(X, Y, r * 1.5 + 2, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
@@ -702,6 +714,8 @@ function shotRisk() {
 function blockerName(w) { return w === 'rail' ? 'борт' : w === null || w === undefined ? '' : w === 0 ? 'биток' : 'шар ' + w; }
 function shoot() {
   if (S.moving) { S.ff = true; return; }
+  if (!canShoot()) return;
+  if (G.match && G.match.phase === 'break') S.sel = G.match.breakBall;
   Snd.init();
   const b = S.sim.balls[S.sel];
   if (!b || !b.on) return;
@@ -717,6 +731,7 @@ function startShot() {
   const L = S.last;
   S.trail = S.sim.balls.map(b => b.on ? [[b.p[0], b.p[1]]] : []);
   S.trailT = S.sim.time; S.potted = [];
+  G.rec = G.match ? new Game.ShotRecorder(S.sim, L.sel) : null;
   S.info = S.sim.strike(L.sel, L.aim, L.power, L.spin[0], L.spin[1], { elev: L.elev, miscue: L.miscue });
   S.moving = true; S.ff = false; S.acc = 0; S.hint = false; S.note = '';
   updateUI();
@@ -751,7 +766,7 @@ function drainEvents() {
       S.potted.push({ num: S.sim.balls[e.i].num, pocket: e.pocket });
       S.pots.push({ id: e.i, pocket: e.pocket, t0: performance.now(), dur: S.slow ? 1200 : 320 });
     }
-    if (!S.sound || n++ > 8) continue;
+    if (!S.sound || (e.type !== 'pocket' && e.type !== 'cue' && e.speed < 0.02) || n++ > 8) continue;
     if (e.type === 'ball') Snd.ball(e.speed);
     else if (e.type === 'cushion') Snd.cushion(e.speed, e.jaw);
     else if (e.type === 'pocket') Snd.pocket(e.speed);
@@ -761,6 +776,12 @@ function drainEvents() {
 function endShot() {
   S.moving = false; S.ff = false;
   S.sim.settle(); recordTrail();
+  if (G.match && G.rec) {
+    const v = G.match.afterShot(S.sim, G.rec.finish());
+    G.rec = null; S.pots = []; S.note = v.text;
+    prepareTurn(); renderGame(); updateUI();
+    return;
+  }
   const b = S.sim.balls[S.sel];
   if (!b || !b.on) {
     const red = S.sim.balls.find(x => x.on && x.num === 0), any = S.sim.balls.find(x => x.on);
@@ -777,6 +798,7 @@ function frame(ts) {
     let n = 0;
     while (S.acc >= Ph.DT && n < 800) {
       S.sim.advance(Ph.DT); S.acc -= Ph.DT; n++;
+      if (G.rec) G.rec.capture(S.sim);
       if (S.sim.time - S.trailT >= 0.008) recordTrail();
     }
     if (n >= 800) S.acc = 0;
@@ -893,9 +915,12 @@ function updateUI() {
   $('bAids').setAttribute('aria-pressed', String(S.aids !== 'off'));
   $('bAids').textContent = 'Линии: ' + (S.aids === 'phys' ? 'физика' : S.aids === 'geom' ? 'геометрия' : 'нет');
   $('bSound').setAttribute('aria-pressed', String(S.sound));
+  for (const el of document.querySelectorAll('input[name=aids]')) el.checked = el.value === S.aids;
+  for (const el of document.querySelectorAll('input[name=snd]')) el.checked = el.value === (S.sound ? 'on' : 'off');
   const sb = $('bShoot');
   sb.textContent = S.moving ? 'Быстрее' : 'Удар';
   sb.dataset.state = S.moving ? 'moving' : '';
+  sb.disabled = !S.moving && !canShoot();
   drawPower(); drawSpin(); statusLine();
   S.dirty = true;
 }
@@ -942,12 +967,16 @@ cv.addEventListener('pointerdown', (e) => {
   const [X, Y] = localXY(e), w = toWorld(X, Y);
   ptr = { id: e.pointerId, X, Y, moved: false, ball: pickBall(w) };
   if (S.place && ptr.ball >= 0) S.drag = ptr.ball;
+  // разбой: цветной шар можно двигать в пределах дома
+  if (G.match && G.match.phase === 'break' && ptr.ball === S.sel) G.dragCue = true;
 });
 cv.addEventListener('pointermove', (e) => {
   if (!ptr || e.pointerId !== ptr.id) return;
   const [X, Y] = localXY(e), w = toWorld(X, Y);
   if (!ptr.moved && Math.hypot(X - ptr.X, Y - ptr.Y) > 6) ptr.moved = true;
   if (!ptr.moved) return;
+  if (G.dragCue) { moveCueInKitchen(w); S.dirty = true; return; }
+  if (!canShoot()) return;
   if (S.place) { if (S.drag != null) { const b = S.sim.balls[S.drag]; b.p = [w[0], w[1]]; } }
   else aimAt(w);
   S.dirty = true;
@@ -955,17 +984,21 @@ cv.addEventListener('pointermove', (e) => {
 cv.addEventListener('pointerup', (e) => {
   if (!ptr || e.pointerId !== ptr.id) return;
   const [X, Y] = localXY(e), w = toWorld(X, Y);
+  if (G.dragCue) { G.dragCue = false; ptr = null; updateUI(); return; }
+  if (G.match && G.match.phase === 'penalty') { if (!ptr.moved && ptr.ball >= 0) pickPenalty(ptr.ball); ptr = null; return; }
+  if (!canShoot()) { ptr = null; return; }
   if (S.place) { if (S.drag != null) dropBall(S.drag); S.drag = null; }
   else if (!ptr.moved) {
     const now = performance.now();
     if (ptr.ball >= 0 && ptr.ball !== S.sel) {
-      if (lastTap.ball === ptr.ball && now - lastTap.t < 450) { S.sel = ptr.ball; lastTap = { t: 0, ball: -1 }; }
+      const canPick = !G.match || G.match.phase === 'play';
+      if (canPick && lastTap.ball === ptr.ball && now - lastTap.t < 450) { S.sel = ptr.ball; lastTap = { t: 0, ball: -1 }; if (G.match && G.tapHint) { G.tapHint = false; renderGame(); } }
       else { aimAt(S.sim.balls[ptr.ball].p); lastTap = { t: now, ball: ptr.ball }; }
     } else if (ptr.ball < 0) aimAt(w);
   }
   ptr = null; updateUI();
 });
-cv.addEventListener('pointercancel', () => { ptr = null; S.drag = null; });
+cv.addEventListener('pointercancel', () => { ptr = null; S.drag = null; G.dragCue = false; });
 cv.addEventListener('wheel', (e) => { if (S.moving || S.place) return; e.preventDefault(); S.aim += e.deltaY * 0.00012; S.dirty = true; }, { passive: false });
 
 // ---------- точка удара, сила, наводка ----------
@@ -1018,6 +1051,7 @@ fine.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if ($('home').classList.contains('open')) return;
   if (e.key === ' ') { e.preventDefault(); shoot(); return; }
   if (S.moving) return;
   const step = e.shiftKey ? Math.PI / 180 : 0.0006;
@@ -1025,8 +1059,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') { S.aim -= step; S.dirty = true; }
   else if (e.key === 'ArrowUp') { S.power = Math.min(1, S.power + 0.01); updateUI(); }
   else if (e.key === 'ArrowDown') { S.power = Math.max(0, S.power - 0.01); updateUI(); }
-  else if (e.key === 'z' || e.key === 'я') undo();
-  else if (e.key === 'r' || e.key === 'к') replay();
+  else if (!G.match && (e.key === 'z' || e.key === 'я')) undo();
+  else if (!G.match && (e.key === 'r' || e.key === 'к')) replay();
   else return;
   e.preventDefault();
 });
@@ -1043,9 +1077,10 @@ $('bTrails').addEventListener('click', () => { S.trails = !S.trails; updateUI();
 $('bAids').addEventListener('click', () => {
   S.aids = S.aids === 'phys' ? 'geom' : S.aids === 'geom' ? 'off' : 'phys';
   toast(S.aids === 'phys' ? 'Линии по физике: начало пути с учётом силы и винта' : S.aids === 'geom' ? 'Линии по геометрии: касательная без учёта винта' : 'Линии выключены');
+  saveUi();
   updateUI();
 });
-$('bSound').addEventListener('click', () => { S.sound = !S.sound; if (S.sound) Snd.init(); updateUI(); });
+$('bSound').addEventListener('click', () => { S.sound = !S.sound; if (S.sound) Snd.init(); saveUi(); updateUI(); });
 
 const menu = $('menu');
 menu.innerHTML = PRESETS.map(p => '<button role="menuitem" data-p="' + p[0] + '">' + p[1] + '</button>').join('');
@@ -1098,6 +1133,185 @@ $('bCopy').addEventListener('click', () => {
   try { navigator.clipboard.writeText(txt).then(() => toast('Настройки скопированы — пришлите их мне'), fallback); } catch (err) { fallback(); }
 });
 
+
+// ---------- партия в американку ----------
+const GKEY = 'pyramid-game-v1';
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ballName = (b) => (b.num === 0 ? 'цветной' : String(b.num));
+
+function newMatch(opts) {
+  G.opts = opts;
+  try { localStorage.setItem(GKEY, JSON.stringify(opts)); } catch (e) { /* хранилище недоступно */ }
+  S.moving = false; S.ff = false; G.rec = null; G.dragCue = false;
+  G.match = new Game.Match({ ...opts, seed: Date.now() >>> 0 });
+  G.match.startFrame(S.sim);
+  $('app').classList.add('game');
+  $('home').classList.remove('open');
+  S.place = false; S.pre = null; S.last = null; S.info = null; S.trail = []; S.pots = []; S.potted = [];
+  S.note = 'Жребий: разбивает ' + G.match.names[G.match.current] + '.';
+  prepareTurn(); renderGame(); resize(); updateUI();
+}
+
+function openHome() {
+  $('bResume').hidden = !G.match || G.match.phase === 'match-over';
+  $('home').classList.add('open');
+  const first = $('bResume').hidden ? $('p1') : $('bResume');
+  setTimeout(() => first.focus(), 0);
+}
+
+function toLab() {
+  G.match = null; G.rec = null; G.dragCue = false;
+  $('app').classList.remove('game', 'deciding');
+  $('home').classList.remove('open');
+  setup('rack');
+}
+
+/** Перед ударом: каким шаром бить и куда целиться по умолчанию */
+function prepareTurn() {
+  const m = G.match, sim = S.sim;
+  if (!m) return;
+  if (m.phase === 'break') {
+    S.sel = m.breakBall;
+    aimAtApex();
+    S.power = Math.max(S.power, 0.8); S.spin = [0, 0];
+  } else if (m.phase === 'play') {
+    const b = sim.balls[S.sel];
+    if (!b || !b.on) { const c = sim.balls.find(x => x.on && x.num === 0) || sim.balls.find(x => x.on); if (c) S.sel = c.id; }
+  }
+}
+
+function aimAtApex() {
+  const cb = S.sim.balls[S.sel];
+  let apex = null;
+  for (const b of S.sim.balls) if (b.on && b.id !== S.sel && (!apex || b.p[0] < apex.p[0])) apex = b;
+  if (cb && apex) S.aim = Math.atan2(apex.p[1] - cb.p[1], apex.p[0] - cb.p[0]);
+}
+
+function moveCueInKitchen(w) {
+  const p = Game.clampToKitchen(S.sim, w[0], w[1]);
+  if (Game.isFree(S.sim, p[0], p[1], 0.0003, S.sel)) { S.sim.balls[S.sel].p = p; aimAtApex(); }
+}
+
+function pickPenalty(id) {
+  const m = G.match, b = S.sim.balls[id];
+  const taker = m.names[m.offender === 0 ? 1 : 0];
+  if (!m.takePenalty(S.sim, id)) return;
+  Snd.init(); if (S.sound) Snd.pocket(0.6);
+  toast('Штрафной шар ' + ballName(b) + ' — ' + taker);
+  S.note = taker + ' снял штрафной шар ' + ballName(b) + '.';
+  prepareTurn(); renderGame(); updateUI();
+}
+
+/** Дом подсвечивается на разбое: биток ставят только туда */
+function drawKitchen() {
+  const T = S.sim.T;
+  worldTf(ctx);
+  ctx.fillStyle = 'rgba(233,196,106,.07)';
+  ctx.fillRect(-T.L / 2, -T.W / 2, T.L / 4, T.W);
+  ctx.strokeStyle = 'rgba(233,196,106,.55)'; ctx.lineWidth = 1.5 / V.s;
+  ctx.beginPath(); ctx.moveTo(-T.L / 4, -T.W / 2); ctx.lineTo(-T.L / 4, T.W / 2); ctx.stroke();
+}
+
+const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+
+function renderGame() {
+  const m = G.match;
+  if (!m) return;
+  const turn = m.phase === 'play' || m.phase === 'break';
+  $('score').innerHTML = [0, 1].map(i => '<span class="pl' + (turn && m.current === i ? ' on' : '') + '"><span class="nm">' + esc(m.names[i]) + '</span><b>' + m.score[i] + '</b></span>').join('') +
+    '<span class="meta">до ' + m.target + (m.framesToWin > 1 ? ' · ' + m.frames[0] + ':' + m.frames[1] : '') + '</span>';
+  const n = m.names.map(esc), cur = n[m.current];
+  const off = n[m.offender], vic = n[m.offender === 0 ? 1 : 0];
+  const why = m.lastVerdict && m.lastVerdict.foul ? '<span class="why">' + esc(m.lastVerdict.reason) + '</span>' : '';
+  let line = '', text = '', acts = [];
+  if (m.phase === 'break') line = 'Разбивает <b>' + cur + '</b> · биток можно двигать в доме';
+  else if (m.phase === 'play') line = 'Бьёт <b>' + cur + '</b>' + (G.tapHint ? ' · двойной ' + (coarse ? 'тап' : 'щелчок') + ' по шару — сменить биток' : '');
+  else if (m.phase === 'penalty') {
+    line = '<b>' + vic + '</b> снимает штрафной шар';
+    text = why + '<b>' + vic + '</b>, ' + (coarse ? 'нажмите' : 'щёлкните') + ' на любой шар на столе — он уйдёт к вам на полку штрафным.';
+  } else if (m.phase === 'foul-choice') {
+    line = 'Нарушение · выбирает <b>' + vic + '</b>';
+    text = why + '<b>' + vic + '</b>, кто бьёт следующий удар?';
+    acts = [['self', 'Бью сам', true], ['give', 'Пусть бьёт ' + off]];
+  } else if (m.phase === 'break-choice') {
+    line = 'Неправильный разбой · выбирает <b>' + vic + '</b>';
+    text = why + '<b>' + vic + '</b>, ваш выбор:';
+    acts = [['play', 'Играть с этой позиции', true], ['make-play', 'Пусть играет ' + off], ['rerack', 'Расставить и разбить самому'], ['make-rerack', 'Расставить, разбивает ' + off]];
+  } else if (m.phase === 'frame-over' || m.phase === 'match-over') {
+    const w = m.score[0] >= m.target ? 0 : 1;
+    const res = n[w] + '</b> — ' + m.score[w] + ':' + m.score[1 - w];
+    line = (m.phase === 'match-over' ? 'Матч' : 'Партию') + ' выиграл <b>' + res;
+    text = (m.phase === 'match-over' ? 'Матч выиграл' : 'Партию выиграл') + ' <b>' + res + (m.framesToWin > 1 ? '. Счёт по партиям ' + m.frames[0] + ':' + m.frames[1] : '') + '.';
+    acts = m.phase === 'match-over' ? [['rematch', 'Реванш', true], ['home', 'В меню']] : [['next', 'Следующая партия', true]];
+  }
+  $('prompt').innerHTML = line;
+  $('app').classList.toggle('deciding', !!text);
+  $('decide').innerHTML = text ? '<p>' + text + '</p>' + (acts.length ? '<div class="acts">' + acts.map(a => '<button type="button" data-act="' + a[0] + '"' + (a[2] ? ' class="main"' : '') + '>' + a[1] + '</button>').join('') + '</div>' : '') : '';
+}
+
+$('decide').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]'), m = G.match;
+  if (!btn || !m || S.moving) return;
+  const act = btn.dataset.act;
+  if (act === 'self' || act === 'give') m.chooseAfterFoul(act);
+  else if (act === 'play' || act === 'make-play' || act === 'rerack' || act === 'make-rerack') {
+    m.chooseAfterBadBreak(S.sim, act);
+    if (act === 'rerack' || act === 'make-rerack') { S.trail = []; S.note = 'Шары расставлены заново.'; }
+  } else if (act === 'next') { m.nextFrame(S.sim); S.trail = []; S.note = 'Новая партия. Разбивает ' + m.names[m.current] + '.'; }
+  else if (act === 'rematch') { newMatch(G.opts); return; }
+  else if (act === 'home') { openHome(); return; }
+  S.pre = null;
+  prepareTurn(); renderGame(); updateUI();
+});
+
+const UKEY = 'pyramid-ui-v1';
+function saveUi() { try { localStorage.setItem(UKEY, JSON.stringify({ aids: S.aids, sound: S.sound })); } catch (e) { /* хранилище недоступно */ } }
+try {
+  const u = JSON.parse(localStorage.getItem(UKEY) || 'null');
+  if (u && ['phys', 'geom', 'off'].includes(u.aids)) S.aids = u.aids;
+  if (u && typeof u.sound === 'boolean') S.sound = u.sound;
+} catch (e) { /* хранилище недоступно */ }
+for (const el of document.querySelectorAll('input[name=aids]')) el.addEventListener('change', () => { if (el.checked) { S.aids = el.value; saveUi(); updateUI(); } });
+for (const el of document.querySelectorAll('input[name=snd]')) el.addEventListener('change', () => { if (el.checked) { S.sound = el.value === 'on'; if (S.sound) Snd.init(); saveUi(); updateUI(); } });
+
+$('bHome').addEventListener('click', openHome);
+$('bResume').addEventListener('click', () => { $('home').classList.remove('open'); });
+$('bToLab').addEventListener('click', toLab);
+$('newGame').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const name = (id, def) => ($(id).value.trim() || def).slice(0, 16);
+  newMatch({
+    names: [name('p1', 'Игрок 1'), name('p2', 'Игрок 2')],
+    framesToWin: parseInt(f.elements.frames.value, 10) || 1,
+    rule: f.elements.rule.value === 'simple' ? 'simple' : 'fbsr2025'
+  });
+});
+try {
+  const saved = JSON.parse(localStorage.getItem(GKEY) || 'null');
+  if (saved && Array.isArray(saved.names)) {
+    $('p1').value = saved.names[0] || 'Игрок 1'; $('p2').value = saved.names[1] || 'Игрок 2';
+    const f = $('newGame');
+    for (const r of f.elements.frames) r.checked = r.value === String(saved.framesToWin);
+    for (const r of f.elements.rule) r.checked = r.value === saved.rule;
+  }
+} catch (e) { /* хранилище недоступно */ }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('home').classList.contains('open') && G.match) $('home').classList.remove('open'); });
+
+// кнопка «Назад» на Android: закрывает панель или меню, в игре открывает меню, из главного меню — выход
+if (Capacitor.isNativePlatform()) {
+  NativeApp.addListener('backButton', () => {
+    if ($('lab').classList.contains('open')) { $('lab').classList.remove('open'); return; }
+    if ($('menu').classList.contains('open')) { closeMenu(); return; }
+    if ($('home').classList.contains('open')) {
+      if (G.match && G.match.phase !== 'match-over') $('home').classList.remove('open');
+      else NativeApp.exitApp();
+      return;
+    }
+    openHome();
+  });
+}
+
 // ---------- запуск ----------
 const roStage = new ResizeObserver(() => resize());
 roStage.observe($('cwrap'));
@@ -1113,6 +1327,6 @@ function start(data) {
   } else setup('rack');
   requestAnimationFrame((t) => { lastTs = t; frame(t); });
 }
-window.PyramidLab = { S, setup, shoot, replay, undo };
+window.PyramidLab = { S, G, setup, shoot, replay, undo, newMatch, openHome, toScreen };
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
 }

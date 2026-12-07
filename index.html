@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Лаборатория пирамиды</title>
+<title>Русский бильярд</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600;700&display=swap" rel="stylesheet">
@@ -11,20 +11,22 @@
 <body>
 <div id="app">
   <header id="top">
-    <h1>Лаборатория пирамиды</h1>
-    <button class="tb" id="bRack" title="Новая пирамида на разбой">Пирамида</button>
-    <button class="tb" id="bPresets" aria-haspopup="true" aria-expanded="false">Позиции ▾</button>
-    <button class="tb" id="bUndo" title="Вернуть шары как до удара">↶ Назад</button>
-    <button class="tb" id="bReplay" title="Тот же удар ещё раз">⟳ Повтор</button>
-    <button class="tb" id="bPlace" aria-pressed="false" title="Перетаскивать шары">Расставить</button>
-    <button class="tb" id="bSlow" aria-pressed="false">Замедлить</button>
-    <button class="tb" id="bTrails" aria-pressed="true">Следы</button>
+    <button class="tb" id="bHome" aria-haspopup="dialog" aria-label="Меню">☰<span class="lg">&nbsp;Меню</span></button>
+    <h1 class="lab-only">Лаборатория пирамиды</h1>
+    <div id="score" class="game-only" aria-live="polite"></div>
+    <button class="tb lab-only" id="bRack" title="Новая пирамида на разбой">Пирамида</button>
+    <button class="tb lab-only" id="bPresets" aria-haspopup="true" aria-expanded="false">Позиции ▾</button>
+    <button class="tb lab-only" id="bUndo" title="Вернуть шары как до удара">↶ Назад</button>
+    <button class="tb lab-only" id="bReplay" title="Тот же удар ещё раз">⟳ Повтор</button>
+    <button class="tb lab-only" id="bPlace" aria-pressed="false" title="Перетаскивать шары">Расставить</button>
+    <button class="tb lab-only" id="bSlow" aria-pressed="false">Замедлить</button>
+    <button class="tb lab-only" id="bTrails" aria-pressed="true">Следы</button>
     <button class="tb" id="bAids" aria-pressed="true" title="Физика → геометрия → выкл">Линии: физика</button>
     <button class="tb" id="bSound" aria-pressed="true">Звук</button>
-    <button class="tb" id="bLab" aria-expanded="false">⚙ Физика</button>
+    <button class="tb lab-only" id="bLab" aria-expanded="false">⚙ Физика</button>
   </header>
   <main id="stage">
-    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas></div>
+    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas><div id="prompt" class="game-only" role="status"></div></div>
     <div id="status"><div id="st1"></div><div id="st2"></div></div>
   </main>
   <section id="ctl" aria-label="Удар">
@@ -36,6 +38,7 @@
     <div id="power" tabindex="0" role="slider" aria-label="Сила удара" aria-valuemin="0" aria-valuemax="100"><div id="powerFill"></div><div id="powerText"></div></div>
     <div id="fine" tabindex="0" aria-label="Точная наводка: тяните влево или вправо"><span>◄ <span class="lg">точная&nbsp;</span>наводка ►</span></div>
     <button class="big" id="bShoot">Удар</button>
+    <div id="decide" class="game-only" aria-live="polite"></div>
   </section>
 </div>
 
@@ -61,6 +64,41 @@
     <textarea id="copyArea" readonly aria-label="Настройки для копирования"></textarea>
   </div>
 </aside>
+<div id="home" class="open" role="dialog" aria-modal="true" aria-labelledby="homeTitle">
+  <div class="card">
+    <h1 id="homeTitle">Русский бильярд</h1>
+    <p class="sub">Свободная пирамида — «американка». Партия до восьми очков, вдвоём на одном устройстве.</p>
+    <button class="big" id="bResume" type="button" hidden>Продолжить партию</button>
+    <form id="newGame">
+      <div class="names">
+        <label>Первый игрок<input type="text" id="p1" value="Игрок 1" maxlength="16" autocomplete="off"></label>
+        <label>Второй игрок<input type="text" id="p2" value="Игрок 2" maxlength="16" autocomplete="off"></label>
+      </div>
+      <fieldset><legend>Партий до победы в матче</legend><div class="seg">
+        <label><input type="radio" name="frames" value="1" checked><span>1</span></label>
+        <label><input type="radio" name="frames" value="2"><span>2</span></label>
+        <label><input type="radio" name="frames" value="3"><span>3</span></label>
+      </div></fieldset>
+      <fieldset><legend>Правильно завершённый удар</legend><div class="seg">
+        <label><input type="radio" name="rule" value="fbsr2025" checked><span>По правилам ФБСР 2025</span></label>
+        <label><input type="radio" name="rule" value="simple"><span>Упрощённо: шар упал или коснулся борта</span></label>
+      </div></fieldset>
+      <button class="big" type="submit">Новая партия</button>
+    </form>
+    <div class="opts">
+      <div class="opt"><span class="ol" id="olAids">Линии прицела</span><div class="seg" role="radiogroup" aria-labelledby="olAids">
+        <label><input type="radio" name="aids" value="phys"><span>Физика</span></label>
+        <label><input type="radio" name="aids" value="geom"><span>Геометрия</span></label>
+        <label><input type="radio" name="aids" value="off"><span>Нет</span></label>
+      </div></div>
+      <div class="opt"><span class="ol" id="olSnd">Звук</span><div class="seg" role="radiogroup" aria-labelledby="olSnd">
+        <label><input type="radio" name="snd" value="on"><span>Вкл</span></label>
+        <label><input type="radio" name="snd" value="off"><span>Выкл</span></label>
+      </div></div>
+    </div>
+    <div class="links"><button class="tb" type="button" id="bToLab">Лаборатория физики</button></div>
+  </div>
+</div>
 <div id="menu" role="menu"></div>
 <div id="toast" role="status"></div>
 <script type="module" src="/src/lab/app.js"></script>

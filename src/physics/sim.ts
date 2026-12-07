@@ -408,18 +408,20 @@ export class Sim {
   resolve(ev: ContactEvent): void {
     const B = this.balls;
     if (ev.type === 'bb') {
-      const s = this.collideBalls(B[ev.i], B[ev.j]);
-      if (s > 0.02) this.events.push({ type: 'ball', i: ev.i, j: ev.j, speed: s, time: this.time });
+      const A = B[ev.i], Bj = B[ev.j];
+      const pi: Vec2 = [A.p[0], A.p[1]], pj: Vec2 = [Bj.p[0], Bj.p[1]];
+      const s = this.collideBalls(A, Bj);
+      if (s > 0) this.events.push({ type: 'ball', i: ev.i, j: ev.j, speed: s, time: this.time, pi, pj });
     } else if (ev.type === 'seg') {
       const s = this.T.segs[ev.k];
       const jaw = ev.k >= RAIL_SEGS;
       const sp = this.collideCushion(B[ev.i], s.n[0], s.n[1], jaw);
-      if (sp > 0.02) this.events.push({ type: 'cushion', i: ev.i, speed: sp, time: this.time, jaw });
+      if (sp > 0) this.events.push({ type: 'cushion', i: ev.i, speed: sp, time: this.time, jaw, rail: this.T.segRail[ev.k] });
     } else {
       const c = this.T.arcs[ev.k], b = B[ev.i];
       const n = unit(b.p[0] - c.c[0], b.p[1] - c.c[1]);
       const sp = this.collideCushion(b, n[0], n[1], true);
-      if (sp > 0.02) this.events.push({ type: 'cushion', i: ev.i, speed: sp, time: this.time, jaw: true });
+      if (sp > 0) this.events.push({ type: 'cushion', i: ev.i, speed: sp, time: this.time, jaw: true, rail: this.T.arcRail[ev.k] });
     }
   }
 

@@ -1,6 +1,7 @@
 // Типы состояния симуляции и событий
 
 import type { Quat, Vec2, Vec3 } from './math';
+import type { RailId } from './table';
 
 export interface Ball {
   /** Индекс в массиве шаров */
@@ -25,11 +26,16 @@ export interface Ball {
   holeT: number;
 }
 
-/** События для звука, правил и линий прицела */
+/**
+ * События для звука, правил и линий прицела. Пишутся все касания, даже самые тихие:
+ * для судейства важен сам факт касания (звук отсекает тихие по скорости).
+ */
 export type SimEvent =
   | { type: 'cue'; i: number; speed: number; miscue: boolean }
-  | { type: 'ball'; i: number; j: number; speed: number; time: number }
-  | { type: 'cushion'; i: number; speed: number; time: number; jaw: boolean }
+  /** Касание шаров; pi, pj — где стояли центры шаров в момент касания */
+  | { type: 'ball'; i: number; j: number; speed: number; time: number; pi: Vec2; pj: Vec2 }
+  /** Касание борта или губки; rail — какой это борт */
+  | { type: 'cushion'; i: number; speed: number; time: number; jaw: boolean; rail: RailId }
   | { type: 'pocket'; i: number; pocket: number; speed: number; time: number };
 
 /** Ближайшее касание внутри шага: шар–шар, шар–отрезок, шар–закругление губки */

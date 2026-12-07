@@ -14,19 +14,20 @@
     <button class="tb" id="bHome" aria-haspopup="dialog" aria-label="Меню">☰<span class="lg">&nbsp;Меню</span></button>
     <h1 class="lab-only">Лаборатория пирамиды</h1>
     <div id="score" class="game-only" aria-live="polite"></div>
+    <div id="prompt" class="game-only" role="status"></div>
     <button class="tb lab-only" id="bRack" title="Новая пирамида на разбой">Пирамида</button>
     <button class="tb lab-only" id="bPresets" aria-haspopup="true" aria-expanded="false">Позиции ▾</button>
     <button class="tb lab-only" id="bUndo" title="Вернуть шары как до удара">↶ Назад</button>
     <button class="tb lab-only" id="bReplay" title="Тот же удар ещё раз">⟳ Повтор</button>
     <button class="tb lab-only" id="bPlace" aria-pressed="false" title="Перетаскивать шары">Расставить</button>
     <button class="tb lab-only" id="bSlow" aria-pressed="false">Замедлить</button>
-    <button class="tb lab-only" id="bTrails" aria-pressed="true">Следы</button>
+    <button class="tb lab-only" id="bTrails" aria-pressed="false">Следы</button>
     <button class="tb" id="bAids" aria-pressed="true" title="Физика → геометрия → выкл">Линии: физика</button>
     <button class="tb" id="bSound" aria-pressed="true">Звук</button>
     <button class="tb lab-only" id="bLab" aria-expanded="false">⚙ Физика</button>
   </header>
   <main id="stage">
-    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas><div id="prompt" class="game-only" role="status"></div></div>
+    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas></div>
     <div id="status"><div id="st1"></div><div id="st2"></div></div>
   </main>
   <section id="ctl" aria-label="Удар">
@@ -36,7 +37,7 @@
     </div>
     <div id="spinRead"></div>
     <div id="power" tabindex="0" role="slider" aria-label="Сила удара" aria-valuemin="0" aria-valuemax="100"><div id="powerFill"></div><div id="powerText"></div></div>
-    <div id="fine" tabindex="0" aria-label="Точная наводка: тяните влево или вправо"><span>◄ <span class="lg">точная&nbsp;</span>наводка ►</span></div>
+    <div id="fine" tabindex="0" aria-label="Точная наводка: крутите колесо пальцем вверх или вниз"><div class="ribs"></div><span class="mark"></span><span class="fcap">наводка</span></div>
     <button class="big" id="bShoot">Удар</button>
     <div id="decide" class="game-only" aria-live="polite"></div>
   </section>
@@ -51,7 +52,7 @@
     <div id="params"></div>
     <h3>Управление</h3>
     <div class="help">
-      <p>Тяните по столу — кий смотрит на палец. Тап по шару — целиться в него, двойной тап — бить этим шаром. Полоса «точная наводка» доворачивает прицел на доли градуса. Точка на круге — куда наклейка попадёт в биток: вверх накат, вниз оттяжка, вбок винт; край круга — 17 мм от центра.</p>
+      <p>Тяните по столу — кий смотрит на палец. Тап по шару — бить этим шаром. Колесо «наводка» доворачивает прицел на доли градуса: крутите его пальцем вверх или вниз. Точка на круге — куда наклейка попадёт в биток: вверх накат, вниз оттяжка, вбок винт; край круга — 17 мм от центра. В партии точка удара ограничена второй линией (10 мм), и киксов нет.</p>
       <p>На компьютере: ← → прицел (с Shift — грубо), ↑ ↓ сила, пробел — удар, колесо мыши — точная наводка.</p>
       <p>На битке нарисованы точки, чтобы было видно его вращение. «Замедлить» показывает удар в 5 раз медленнее.</p>
       <p>«Линии: физика» — удар прогоняется невидимо, и короткие линии показывают начало настоящего пути: прицельного с отбросом, битка после соударения с учётом силы и винта. «Геометрия» — простая касательная без винта. Длина линий — в «Физике», раздел «Прицел».</p>
@@ -98,6 +99,10 @@
     </div>
     <div class="links"><button class="tb" type="button" id="bToLab">Лаборатория физики</button></div>
   </div>
+</div>
+<div id="rotate" aria-hidden="true">
+  <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="20" width="48" height="28" rx="5"/><path d="M14 12a26 26 0 0 1 30-4"/><path d="M44 3l1 6-6 1"/></svg>
+  <p>Поверните телефон горизонтально</p>
 </div>
 <div id="menu" role="menu"></div>
 <div id="toast" role="status"></div>

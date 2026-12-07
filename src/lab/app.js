@@ -1,5 +1,5 @@
-// Лаборатория физики: вид стола сверху, удар, панель параметров. Инструмент для настройки физики с чемпионом;
-// игровой экран будет отдельным. Код пока на JavaScript, физика — из TypeScript-ядра.
+// Экран игры и лаборатория физики: вид стола сверху, удар, меню, партия вдвоём, панель параметров.
+// Код пока на JavaScript, физика и правила — из TypeScript-ядра.
 import * as Ph from '../physics/index.ts';
 import * as Game from '../game/index.ts';
 import { Capacitor } from '@capacitor/core';
@@ -72,7 +72,7 @@ function saveParams() { try { localStorage.setItem(KEY, JSON.stringify(S.params)
 
 const S = {
   params: loadParams(), sim: null, sel: 0, aim: 0, power: 0.45, spin: [0, 0],
-  place: false, slow: false, trails: true, aids: 'phys', sound: true,
+  place: false, slow: false, trails: false, aids: 'phys', sound: true,
   moving: false, ff: false, acc: 0, pre: null, last: null, info: null,
   trail: [], trailT: 0, dirty: true, seed: 20261130, potted: [], pots: [], drag: null, hint: true, note: '',
   zone: null, zoneKey: '', pred: null, predKey: '', paramVer: 0, scratch: null
@@ -80,8 +80,13 @@ const S = {
 S.sim = new Ph.Sim(S.params);
 S.scratch = new Ph.Sim(S.params);
 // партия: match — ход партии (null — режим лаборатории), rec — запись идущего удара для судейства
-const G = { match: null, rec: null, opts: null, dragCue: false, tapHint: true };
+const G = { match: null, rec: null, opts: null, dragCue: false, hintPlay: false, hintBreak: false };
 const canShoot = () => !G.match || G.match.phase === 'break' || G.match.phase === 'play';
+// В партии точка удара ограничена второй линией круга — 10 мм от центра шара, так кикс не получится.
+// Круг в партии показывает 12 мм от центра, чтобы разрешённая часть была крупной.
+const GAME_SPIN = 10 / 34, GAME_VIEW = 12 / 34;
+const spinMax = () => (G.match ? GAME_SPIN : MAXOFF);
+const spinView = () => (G.match ? GAME_VIEW : MAXOFF);
 
 // ---------- звук (синтез; настоящие звуки запишем в клубе) ----------
 const Snd = {
@@ -324,24 +329,24 @@ function zoneBmin(z, a) {
   return b1 + (b2 - b1) * f;
 }
 function clampSpin(a, b) {
-  const m = Math.hypot(a, b);
-  if (m > MAXOFF) { a *= MAXOFF / m; b *= MAXOFF / m; }
+  const M = spinMax(), m = Math.hypot(a, b);
+  if (m > M) { a *= M / m; b *= M / m; }
   const z = S.zone;
   if (!z || !z.limited) return [a, b];
   const lim = zoneBmin(z, a);
   if (isFinite(lim) && b >= lim) return [a, b];
   // сначала просто поднимаем точку до границы на той же вертикали — винт не меняется
-  if (isFinite(lim) && lim <= Math.sqrt(Math.max(0, MAXOFF * MAXOFF - a * a))) return [a, lim];
+  if (isFinite(lim) && lim <= Math.sqrt(Math.max(0, M * M - a * a))) return [a, lim];
   let best = null, bd = Infinity;
   const consider = (ak, bk) => {
-    const bm = Math.sqrt(Math.max(0, MAXOFF * MAXOFF - ak * ak));
+    const bm = Math.sqrt(Math.max(0, M * M - ak * ak));
     if (!isFinite(bk) || bk > bm + 1e-9) return;
     const bb = Math.min(bm, Math.max(bk, b)), d = Math.hypot(ak - a, bb - b);
     if (d < bd) { bd = d; best = [ak, bb]; }
   };
   consider(a, lim);
-  for (let k = 0; k < z.bmin.length; k++) consider(z.a0 + k * z.da, z.bmin[k]);
-  return best || [0, MAXOFF];
+  for (let k = 0; k < z.bmin.length; k++) { const ak = z.a0 + k * z.da; if (Math.abs(ak) <= M) consider(ak, z.bmin[k]); }
+  return best || [0, M];
 }
 // Невидимый прогон удара для линий прицела (без кикса)
 function prediction() {
@@ -424,38 +429,117 @@ function piecePath(pc, cd) {
   return { path: p, inner, F1, F2 };
 }
 
+// Сукно: мелкий шум в пикселях экрана — ворс одинаково мелкий на любом масштабе
+let clothNoise = null;
+function noiseTile() {
+  if (clothNoise) return clothNoise;
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n), rnd = Ph.mulberry32(20261207);
+  for (let i = 0; i < n * n; i++) {
+    const v = rnd(), k = i * 4, a = Math.abs(v - 0.5) * 2;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = v > 0.5 ? 255 : 0;
+    img.data[k + 3] = Math.round(a * a * 30);
+  }
+  g.putImageData(img, 0, 0);
+  return (clothNoise = c);
+}
+// шум поверх уже заданной обрезки
+function clothGrain(g) {
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = g.createPattern(noiseTile(), 'repeat'); g.fillRect(0, 0, layer.width, layer.height);
+  g.restore();
+}
+// Брус: волокна вдоль борта и лак. a0 — край у резины, a1 — наружный край; s0..s1 — вдоль бруса
+function woodRail(g, poly, horiz, a0, a1, s0, s1, rnd) {
+  const px = 1 / V.s;
+  g.save(); g.clip(poly);
+  for (let i = 0; i < 44; i++) {
+    const c0 = a0 + (a1 - a0) * (i + rnd()) / 44;
+    const amp = 0.0012 + rnd() * 0.0035, f1 = 1.5 + rnd() * 5, f2 = 8 + rnd() * 18, p1 = rnd() * 6.283, p2 = rnd() * 6.283;
+    g.beginPath();
+    for (let q = s0, k = 0; q <= s1 + 0.02; q += 0.02, k++) {
+      const c = c0 + amp * Math.sin(q * f1 + p1) + amp * 0.35 * Math.sin(q * f2 + p2);
+      if (k) g.lineTo(horiz ? q : c, horiz ? c : q); else g.moveTo(horiz ? q : c, horiz ? c : q);
+    }
+    const dark = rnd() < 0.72;
+    g.strokeStyle = dark ? 'rgba(28,11,4,' + (0.12 + rnd() * 0.22).toFixed(3) + ')' : 'rgba(255,214,168,' + (0.035 + rnd() * 0.06).toFixed(3) + ')';
+    g.lineWidth = (0.5 + rnd() * 1.7) * px; g.stroke();
+  }
+  // лак: светлая полоса от ламп посередине бруса, темнее у резины и у наружного края
+  const lg = horiz ? g.createLinearGradient(0, a0, 0, a1) : g.createLinearGradient(a0, 0, a1, 0);
+  lg.addColorStop(0, 'rgba(0,0,0,.5)'); lg.addColorStop(0.1, 'rgba(0,0,0,.12)'); lg.addColorStop(0.45, 'rgba(255,226,186,.12)');
+  lg.addColorStop(0.62, 'rgba(255,226,186,.03)'); lg.addColorStop(0.9, 'rgba(0,0,0,.08)'); lg.addColorStop(1, 'rgba(0,0,0,.4)');
+  g.fillStyle = lg;
+  if (horiz) g.fillRect(s0, Math.min(a0, a1), s1 - s0, Math.abs(a1 - a0)); else g.fillRect(Math.min(a0, a1), s0, Math.abs(a1 - a0), s1 - s0);
+  g.restore();
+}
+
 function drawLayer() {
   const g = lctx, T = S.sim.T, P = S.sim.P, L = T.L, W = T.W, cd = T.cushionDepth, rw = T.railWidth, px = 1 / V.s;
+  const rnd = Ph.mulberry32(77);
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, layer.width, layer.height);
   worldTf(g);
-  const ox = L / 2 + cd + rw, oy = W / 2 + cd + rw;
-  g.save(); g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 26 * V.dpr;
-  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = '#3a2215'; g.fill(); g.restore();
-  const wg = g.createLinearGradient(0, -oy, 0, oy);
-  wg.addColorStop(0, '#714328'); wg.addColorStop(0.06, '#5a331d'); wg.addColorStop(0.5, '#4a2a17'); wg.addColorStop(0.94, '#5a331d'); wg.addColorStop(1, '#714328');
-  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = wg; g.fill();
-  g.strokeStyle = 'rgba(255,214,170,.07)'; g.lineWidth = px;
-  for (let k = 1; k < 7; k++) { const t = 0.012 + k * 0.014; rrect(g, -ox + t, -oy + t, 2 * (ox - t), 2 * (oy - t), 0.06); g.stroke(); }
-  g.fillStyle = '#2b1a10'; g.fillRect(-L / 2 - cd - 0.004, -W / 2 - cd - 0.004, L + 2 * cd + 0.008, W + 2 * cd + 0.008);
+  const ox = L / 2 + cd + rw, oy = W / 2 + cd + rw, ix = L / 2 + cd, iy = W / 2 + cd;
+  // тень стола на полу
+  g.save(); g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 28 * V.dpr; g.shadowOffsetY = 6 * V.dpr;
+  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = '#3a1f10'; g.fill(); g.restore();
+  // брус: орех, волокна вдоль бортов, на углах косые стыки
+  const base = g.createLinearGradient(-ox, -oy, ox, oy);
+  base.addColorStop(0, '#4f2914'); base.addColorStop(0.5, '#5e321a'); base.addColorStop(1, '#4a2612');
+  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.fillStyle = base; g.fill();
+  g.save(); rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.clip();
+  const quad = (pts) => { const q = new Path2D(); pts.forEach((v, i) => i ? q.lineTo(v[0], v[1]) : q.moveTo(v[0], v[1])); q.closePath(); return q; };
+  woodRail(g, quad([[-ox, oy], [ox, oy], [ix, iy], [-ix, iy]]), true, iy, oy, -ox, ox, rnd);
+  woodRail(g, quad([[-ox, -oy], [ox, -oy], [ix, -iy], [-ix, -iy]]), true, -iy, -oy, -ox, ox, rnd);
+  woodRail(g, quad([[-ox, -oy], [-ox, oy], [-ix, iy], [-ix, -iy]]), false, -ix, -ox, -oy, oy, rnd);
+  woodRail(g, quad([[ox, -oy], [ox, oy], [ix, iy], [ix, -iy]]), false, ix, ox, -oy, oy, rnd);
+  g.strokeStyle = 'rgba(20,8,3,.55)'; g.lineWidth = 1.2 * px;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) { g.beginPath(); g.moveTo(sx * ix, sy * iy); g.lineTo(sx * ox, sy * oy); g.stroke(); }
+  g.restore();
+  // фаска по наружному краю
+  rrect(g, -ox, -oy, 2 * ox, 2 * oy, 0.07); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1.5 * px; g.stroke();
+  rrect(g, -ox + 0.006, -oy + 0.006, 2 * (ox - 0.006), 2 * (oy - 0.006), 0.064); g.strokeStyle = 'rgba(255,222,184,.16)'; g.lineWidth = px; g.stroke();
+  // под резиной
+  g.fillStyle = '#1a0f08'; g.fillRect(-ix - 0.004, -iy - 0.004, 2 * ix + 0.008, 2 * iy + 0.008);
   const holes = T.pockets.map(pk => {
     const rho = (pk.kind === 'corner' ? P.cornerMouth : P.sideMouth) / 2 + 0.007;
     return { pk, ro: rho + 0.012, c: [pk.K[0] + pk.d[0] * (pk.fall + rho), pk.K[1] + pk.d[1] * (pk.fall + rho)] };
   });
+  // кожаный обод лузы с тонкой латунной кромкой
   for (const h of holes) {
-    g.beginPath(); g.arc(h.c[0], h.c[1], h.ro + 0.009, 0, 2 * Math.PI);
-    g.lineWidth = 0.018; g.strokeStyle = '#5e3f24'; g.stroke();
-    g.beginPath(); g.arc(h.c[0], h.c[1], h.ro + 0.018, 0, 2 * Math.PI);
-    g.lineWidth = 1.6 * px; g.strokeStyle = '#c9a46a'; g.stroke();
+    const r1 = h.ro + 0.022, lg = g.createRadialGradient(h.c[0], h.c[1], h.ro, h.c[0], h.c[1], r1);
+    lg.addColorStop(0, '#0f0704'); lg.addColorStop(0.45, '#3d2416'); lg.addColorStop(0.72, '#2a170c'); lg.addColorStop(1, '#140a05');
+    g.beginPath(); g.arc(h.c[0], h.c[1], r1, 0, 2 * Math.PI); g.fillStyle = lg; g.fill();
+    g.strokeStyle = 'rgba(222,190,128,.5)'; g.lineWidth = 1.3 * px; g.stroke();
   }
+  // сукно: под лампами светлее, у бортов полумрак и тень от резины, ворс мелким шумом
   const cg = g.createRadialGradient(0, 0, 0.05, 0, 0, L * 0.62);
-  cg.addColorStop(0, '#15845c'); cg.addColorStop(0.65, '#0e6b47'); cg.addColorStop(1, '#0a5a3b');
+  cg.addColorStop(0, '#11865b'); cg.addColorStop(0.6, '#0e7550'); cg.addColorStop(1, '#0a5d3e');
   g.fillStyle = cg; g.fillRect(-L / 2, -W / 2, L, W);
+  g.save(); g.beginPath(); g.rect(-L / 2, -W / 2, L, W); g.clip();
+  for (const lx of [-L / 3, 0, L / 3]) {
+    const lamp = g.createRadialGradient(lx, 0, 0, lx, 0, 0.8);
+    lamp.addColorStop(0, 'rgba(255,248,215,.1)'); lamp.addColorStop(1, 'rgba(255,248,215,0)');
+    g.fillStyle = lamp; g.fillRect(lx - 0.8, -W / 2, 1.6, W);
+  }
+  const shade = (d, a) => {
+    for (const [x0, y0, x1, y1, r] of [
+      [0, W / 2, 0, W / 2 - d, [-L / 2, W / 2 - d, L, d]], [0, -W / 2, 0, -W / 2 + d, [-L / 2, -W / 2, L, d]],
+      [L / 2, 0, L / 2 - d, 0, [L / 2 - d, -W / 2, d, W]], [-L / 2, 0, -L / 2 + d, 0, [-L / 2, -W / 2, d, W]]]) {
+      const e = g.createLinearGradient(x0, y0, x1, y1);
+      e.addColorStop(0, 'rgba(0,0,0,' + a + ')'); e.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = e; g.fillRect(r[0], r[1], r[2], r[3]);
+    }
+  };
+  shade(0.24, 0.16); shade(0.03, 0.26);
+  clothGrain(g);
+  g.restore();
   for (const h of holes) {
     g.save();
     g.translate(h.pk.K[0], h.pk.K[1]); g.rotate(Math.atan2(h.pk.d[1], h.pk.d[0]));
     g.beginPath(); g.rect(h.pk.fall - 0.3, -0.3, 0.3, 0.6); g.clip();
     g.setTransform(1, 0, 0, 1, 0, 0); worldTf(g);
-    g.fillStyle = '#0d6444'; g.fill(corridor(h.pk));
+    g.fillStyle = '#0c6a47'; g.fill(corridor(h.pk));
     g.restore();
   }
   for (const h of holes) {
@@ -464,27 +548,46 @@ function drawLayer() {
     g.beginPath(); g.rect(h.pk.fall, -0.3, 0.6, 0.6); g.clip();
     g.setTransform(1, 0, 0, 1, 0, 0); worldTf(g);
     const hg = g.createRadialGradient(h.c[0], h.c[1], 0, h.c[0], h.c[1], h.ro);
-    hg.addColorStop(0, '#000'); hg.addColorStop(0.75, '#090605'); hg.addColorStop(1, '#2a1b10');
+    hg.addColorStop(0, '#000'); hg.addColorStop(0.75, '#070403'); hg.addColorStop(1, '#24150b');
     g.fillStyle = hg; g.beginPath(); g.arc(h.c[0], h.c[1], h.ro, 0, 2 * Math.PI); g.fill();
+    // сетка в лузе
+    g.beginPath(); g.arc(h.c[0], h.c[1], h.ro * 0.9, 0, 2 * Math.PI); g.clip();
+    g.beginPath();
+    for (let t = -2 * h.ro; t <= 2 * h.ro; t += 0.011) {
+      g.moveTo(h.c[0] + t - h.ro, h.c[1] - h.ro); g.lineTo(h.c[0] + t + h.ro, h.c[1] + h.ro);
+      g.moveTo(h.c[0] + t + h.ro, h.c[1] - h.ro); g.lineTo(h.c[0] + t - h.ro, h.c[1] + h.ro);
+    }
+    g.strokeStyle = 'rgba(235,225,205,.07)'; g.lineWidth = px; g.stroke();
     g.restore();
   }
+  // резина под сукном: светлый носик, к брусу темнее
   for (const pc of T.pieces) {
     const pp = piecePath(pc, cd);
     const ng = g.createLinearGradient(pc.j1.A[0], pc.j1.A[1], pc.j1.A[0] - pc.n[0] * cd, pc.j1.A[1] - pc.n[1] * cd);
-    ng.addColorStop(0, '#0c5d3e'); ng.addColorStop(1, '#08452e');
+    ng.addColorStop(0, '#12895a'); ng.addColorStop(0.35, '#0d7049'); ng.addColorStop(1, '#08503a');
     g.fillStyle = ng; g.fill(pp.path);
-    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1.2 * px; g.stroke(pp.path);
+    g.save(); g.clip(pp.path); clothGrain(g); g.restore();
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.4 * px; g.stroke(pp.path);
     g.beginPath(); pp.inner.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
-    g.strokeStyle = 'rgba(190,255,220,.22)'; g.lineWidth = 1.4 * px; g.stroke();
+    g.strokeStyle = 'rgba(205,255,228,.32)'; g.lineWidth = 1.5 * px; g.stroke();
   }
-  g.strokeStyle = 'rgba(255,255,255,.16)'; g.lineWidth = px;
+  // линия дома и отметки
+  g.strokeStyle = 'rgba(255,255,255,.13)'; g.lineWidth = px;
   g.beginPath(); g.moveTo(-L / 4, -W / 2); g.lineTo(-L / 4, W / 2); g.stroke();
-  g.fillStyle = 'rgba(255,255,255,.55)';
+  g.fillStyle = 'rgba(255,255,255,.6)';
   for (const x of [-L / 4, 0, L / 4]) { g.beginPath(); g.arc(x, 0, 2.2 * px, 0, 2 * Math.PI); g.fill(); }
-  const dot = (x, y) => { g.beginPath(); g.arc(x, y, Math.max(0.006, 3 * px), 0, 2 * Math.PI); g.fillStyle = '#e8dcc0'; g.fill(); };
+  // марки — перламутровые ромбы на брусе
+  const sl = Math.max(0.012, 4.5 * px), sw = sl * 0.55;
+  const sight = (x, y, horiz) => {
+    const u = horiz ? [sl, 0] : [0, sl], v = horiz ? [0, sw] : [sw, 0];
+    g.beginPath(); g.moveTo(x - u[0], y - u[1]); g.lineTo(x + v[0], y + v[1]); g.lineTo(x + u[0], y + u[1]); g.lineTo(x - v[0], y - v[1]); g.closePath();
+    const pg = g.createLinearGradient(x - u[0] - v[0], y - u[1] - v[1], x + u[0] + v[0], y + u[1] + v[1]);
+    pg.addColorStop(0, '#fbf7ee'); pg.addColorStop(0.5, '#d8d1c4'); pg.addColorStop(1, '#f3eee4');
+    g.fillStyle = pg; g.fill(); g.strokeStyle = 'rgba(40,20,8,.6)'; g.lineWidth = px; g.stroke();
+  };
   const yr = W / 2 + cd + rw * 0.5, xr = L / 2 + cd + rw * 0.5;
-  for (const k of [-3, -2, -1, 1, 2, 3]) for (const sy of [-1, 1]) dot(k * L / 8, sy * yr);
-  for (const k of [-1, 0, 1]) for (const sx of [-1, 1]) dot(sx * xr, k * W / 4);
+  for (const k of [-3, -2, -1, 1, 2, 3]) for (const sy of [-1, 1]) sight(k * L / 8, sy * yr, true);
+  for (const k of [-1, 0, 1]) for (const sx of [-1, 1]) sight(sx * xr, k * W / 4, false);
 }
 
 // ---------- прицел ----------
@@ -524,73 +627,86 @@ function castRay(b, ang) {
   return { t: best, hit, g: [b.p[0] + ux * best, b.p[1] + uy * best], u: [ux, uy] };
 }
 
+// Прицел: сплошная светлая линия на тёмной подложке (видна на любом сукне) до «призрака» —
+// места, где биток коснётся прицельного. Дальше короткие линии: прицельный со стрелкой, биток — пунктиром.
+function strokeAim(path, color, width, dash) {
+  const px = 1 / V.s;
+  ctx.setLineDash(dash ? dash.map(d => d * px) : []);
+  ctx.strokeStyle = 'rgba(0,0,0,.42)'; ctx.lineWidth = (width + 2.4) * px; ctx.stroke(path);
+  ctx.strokeStyle = color; ctx.lineWidth = width * px; ctx.stroke(path);
+  ctx.setLineDash([]);
+}
+function ghostBall(g) {
+  const R = S.sim.R, px = 1 / V.s;
+  ctx.beginPath(); ctx.arc(g[0], g[1], R, 0, 2 * Math.PI);
+  ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 3.6 * px; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 1.6 * px; ctx.stroke();
+}
+function arrowHead(p, d, size) {
+  const s = size / V.s, n = [-d[1], d[0]];
+  ctx.beginPath();
+  ctx.moveTo(p[0] + d[0] * s, p[1] + d[1] * s);
+  ctx.lineTo(p[0] - d[0] * s * 0.5 + n[0] * s * 0.75, p[1] - d[1] * s * 0.5 + n[1] * s * 0.75);
+  ctx.lineTo(p[0] - d[0] * s * 0.5 - n[0] * s * 0.75, p[1] - d[1] * s * 0.5 - n[1] * s * 0.75);
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(0,0,0,.42)'; ctx.lineWidth = 2.4 / V.s; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.97)'; ctx.fill();
+}
+// ломаная pts от индекса from до to, не длиннее len; возвращает путь, конец и направление в конце
+function polyPath(pts, from, to, len) {
+  const p = new Path2D(); p.moveTo(pts[from][0], pts[from][1]);
+  let left = len, end = pts[from], dir = [1, 0];
+  for (let k = from + 1; k <= to && left > 0; k++) {
+    const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], d = Math.hypot(dx, dy);
+    if (d < 1e-9) continue;
+    dir = [dx / d, dy / d];
+    if (d >= left) { const f = left / d; end = [pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f]; p.lineTo(end[0], end[1]); left = 0; break; }
+    end = pts[k]; p.lineTo(end[0], end[1]); left -= d;
+  }
+  return { p, end, dir };
+}
+function segPath(a, b) { const p = new Path2D(); p.moveTo(a[0], a[1]); p.lineTo(b[0], b[1]); return p; }
+
 // Линии по физике: начало настоящего пути битка и прицельного при выбранных силе, винте и подъёме кия.
 // Короткие (длина из панели), без отметок лузы и остановки — иначе игра становится слишком лёгкой.
 function drawPrediction(b, pr) {
-  const R = S.sim.R, px = 1 / V.s, L = S.params.aimLen;
+  const R = S.sim.R, L = S.params.aimLen;
   worldTf(ctx); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  // ломаная pts от индекса from до to, не длиннее len
-  const line = (pts, from, to, len) => {
-    ctx.beginPath(); ctx.moveTo(pts[from][0], pts[from][1]);
-    let left = len;
-    for (let k = from + 1; k <= to && left > 0; k++) {
-      const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], d = Math.hypot(dx, dy);
-      if (d >= left) { const f = left / d; ctx.lineTo(pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f); break; }
-      ctx.lineTo(pts[k][0], pts[k][1]); left -= d;
-    }
-    ctx.stroke();
-  };
   const end = pr.cb.length - 1, mi = pr.markIdx >= 0 ? pr.markIdx : end;
   let k0 = 0;
   while (k0 < mi && Math.hypot(pr.cb[k0][0] - b.p[0], pr.cb[k0][1] - b.p[1]) < R) k0++;
-  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3 * px; ctx.setLineDash([6 * px, 5 * px]);
-  if (k0 < mi) line(pr.cb, k0, mi, Infinity);
-  else { ctx.beginPath(); ctx.moveTo(b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R); ctx.lineTo(pr.cb[mi][0], pr.cb[mi][1]); ctx.stroke(); }
-  ctx.setLineDash([]);
+  const main = k0 < mi ? polyPath(pr.cb, k0, mi, Infinity).p : segPath([b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R], pr.cb[mi]);
+  strokeAim(main, 'rgba(255,255,255,.93)', 2);
   if (pr.contact) {
-    const g = pr.contact;
-    ctx.beginPath(); ctx.arc(g[0], g[1], R, 0, 2 * Math.PI); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.3 * px; ctx.stroke();
-    if (S.aids === 'off') return;
+    ghostBall(pr.contact);
     if (pr.obPath && pr.obPath.length > 1) {
-      ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.lineWidth = 2 * px;
-      line(pr.obPath, 0, pr.obPath.length - 1, L);
+      const o = polyPath(pr.obPath, 0, pr.obPath.length - 1, L);
+      strokeAim(o.p, 'rgba(255,255,255,.96)', 2.6); arrowHead(o.end, o.dir, 7);
     }
-    if (end > mi) {
-      ctx.strokeStyle = 'rgba(233,196,106,.85)'; ctx.lineWidth = 1.6 * px; ctx.setLineDash([5 * px, 4 * px]);
-      line(pr.cb, mi, end, L); ctx.setLineDash([]);
-    }
-  } else if (end > mi && S.aids !== 'off') {
-    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.2 * px; ctx.setLineDash([4 * px, 5 * px]);
-    line(pr.cb, mi, end, L); ctx.setLineDash([]);
-  }
+    if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L).p, 'rgba(240,204,120,.95)', 2, [6, 5]);
+  } else if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L).p, 'rgba(255,255,255,.55)', 1.6, [5, 5]);
 }
 
 function drawAim(b) {
-  const R = S.sim.R, px = 1 / V.s;
+  const R = S.sim.R, L = S.params.aimLen;
   const pr = prediction();
   if (pr) { drawPrediction(b, pr); return; }
   const ray = castRay(b, S.aim);
-  worldTf(ctx);
-  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3 * px; ctx.setLineDash([6 * px, 5 * px]);
-  ctx.beginPath(); ctx.moveTo(b.p[0] + ray.u[0] * R, b.p[1] + ray.u[1] * R); ctx.lineTo(ray.g[0], ray.g[1]); ctx.stroke();
-  ctx.setLineDash([]);
+  worldTf(ctx); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  strokeAim(segPath([b.p[0] + ray.u[0] * R, b.p[1] + ray.u[1] * R], ray.g), 'rgba(255,255,255,.93)', 2);
   if (!ray.hit) return;
   const g = ray.g;
-  ctx.beginPath(); ctx.arc(g[0], g[1], R, 0, 2 * Math.PI); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.3 * px; ctx.stroke();
+  ghostBall(g);
   if (S.aids === 'off') return;
   if (ray.hit.type === 'ball') {
-    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]);
-    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2 * px;
-    ctx.beginPath(); ctx.moveTo(o.p[0] + n[0] * R, o.p[1] + n[1] * R); ctx.lineTo(o.p[0] + n[0] * S.params.aimLen, o.p[1] + n[1] * S.params.aimLen); ctx.stroke();
+    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]), e = [o.p[0] + n[0] * L, o.p[1] + n[1] * L];
+    strokeAim(segPath([o.p[0] + n[0] * R, o.p[1] + n[1] * R], e), 'rgba(255,255,255,.96)', 2.6); arrowHead(e, n, 7);
     const dp = ray.u[0] * n[0] + ray.u[1] * n[1], tg = [ray.u[0] - dp * n[0], ray.u[1] - dp * n[1]], tl = Math.hypot(tg[0], tg[1]);
-    if (tl > 0.02) {
-      ctx.strokeStyle = 'rgba(233,196,106,.65)'; ctx.lineWidth = 1.4 * px;
-      ctx.beginPath(); ctx.moveTo(g[0], g[1]); ctx.lineTo(g[0] + tg[0] / tl * S.params.aimLen, g[1] + tg[1] / tl * S.params.aimLen); ctx.stroke();
-    }
+    if (tl > 0.02) strokeAim(segPath(g, [g[0] + tg[0] / tl * L, g[1] + tg[1] / tl * L]), 'rgba(240,204,120,.95)', 2, [6, 5]);
   } else {
     const n = ray.hit.n, dp = ray.u[0] * n[0] + ray.u[1] * n[1], rf = [ray.u[0] - 2 * dp * n[0], ray.u[1] - 2 * dp * n[1]];
-    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.2 * px; ctx.setLineDash([4 * px, 5 * px]);
-    ctx.beginPath(); ctx.moveTo(g[0], g[1]); ctx.lineTo(g[0] + rf[0] * S.params.aimLen, g[1] + rf[1] * S.params.aimLen); ctx.stroke(); ctx.setLineDash([]);
+    strokeAim(segPath(g, [g[0] + rf[0] * L, g[1] + rf[1] * L]), 'rgba(255,255,255,.55)', 1.6, [5, 5]);
   }
 }
 
@@ -658,7 +774,7 @@ function render() {
   const sim = S.sim, R = sim.R, r = R * V.s;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.drawImage(layer, 0, 0);
-  if (S.trails && S.trail.length) {
+  if (S.trails && !G.match && S.trail.length) {
     worldTf(ctx); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const cue = S.last ? S.last.sel : -1;
     S.trail.forEach((pts, i) => {
@@ -696,8 +812,9 @@ function render() {
   }
   if (!S.moving && selB && selB.on && canShoot()) {
     const [X, Y] = toScreen(selB.p[0], selB.p[1]);
-    ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(233,196,106,.9)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(X, Y, r * 1.5 + 2, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(X, Y, r * 1.45 + 2, 0, 2 * Math.PI);
+    ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.strokeStyle = 'rgba(233,196,106,.95)'; ctx.lineWidth = 2; ctx.stroke();
   }
   if (idle) drawCue(selB);
 }
@@ -708,7 +825,7 @@ function shotRisk() {
   const b = S.sim.balls[S.sel];
   if (!b || !b.on) return { elev: S.sim.P.cueElev, risk: 0, blocker: null };
   const e = S.sim.cueElevation(S.sel, S.aim, S.spin[0], S.spin[1]);
-  const risk = S.params.miscues ? Ph.miscueRisk(Math.hypot(S.spin[0], S.spin[1]), S.power, e.elevDeg) : 0;
+  const risk = S.params.miscues && !G.match ? Ph.miscueRisk(Math.hypot(S.spin[0], S.spin[1]), S.power, e.elevDeg) : 0;
   return { elev: e.elevDeg, risk, blocker: e.blocker };
 }
 function blockerName(w) { return w === 'rail' ? 'борт' : w === null || w === undefined ? '' : w === 0 ? 'биток' : 'шар ' + w; }
@@ -844,7 +961,7 @@ function statusLine() {
       (S.info.elevDeg > S.sim.P.cueElev + 3 ? ', кий ' + Math.round(S.info.elevDeg) + '°' : '') +
       (S.potted.length ? '. Забиты: ' + S.potted.map(p => (p.num === 0 ? 'биток' : p.num) + ' (' + POCKET[p.pocket] + ')').join(', ') : '. Ничего не забито');
   } else if (S.hint) {
-    s2 = 'Тяните по столу — прицел. Тап по шару — целиться в него, двойной тап — бить этим шаром.';
+    s2 = 'Тяните по столу — прицел. Тап по шару — бить этим шаром.';
   }
   $('st2').textContent = s2;
 }
@@ -864,30 +981,36 @@ function drawSpin() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const pxw = Math.round(w * dpr);
   if (spc.width !== pxw || spc.height !== pxw) { spc.width = pxw; spc.height = pxw; }
-  const g = sctx, c = w / 2, rad = c - 2;
+  const g = sctx, c = w / 2, rad = c - 2, VW = spinView(), M = spinMax(), game = !!G.match;
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, w);
   const b = S.sim.balls[S.sel], red = b && b.num === 0;
   const gr = g.createRadialGradient(c - rad * 0.3, c - rad * 0.35, rad * 0.1, c, c, rad);
   if (red) { gr.addColorStop(0, '#e2576b'); gr.addColorStop(1, '#6d1020'); } else { gr.addColorStop(0, '#fffaf0'); gr.addColorStop(1, '#cbbd9f'); }
   g.fillStyle = gr; g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.fill();
-  const ring = (mm) => rad * (mm / 34) / MAXOFF;
-  // кольцо у края: 16–17 мм — небольшой риск кикса на силе
-  if (S.params.miscues) {
-    g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.arc(c, c, rad * Ph.MISCUE_SAFE / MAXOFF, 0, 2 * Math.PI, true);
+  const ring = (mm) => rad * (mm / 34) / VW;
+  const ink = red ? 'rgba(255,255,255,' : 'rgba(60,40,20,';
+  if (game) {
+    // за второй линией бить нельзя: эта часть круга затемнена
+    g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.arc(c, c, rad * M / VW, 0, 2 * Math.PI, true);
+    g.fillStyle = red ? 'rgba(25,5,10,.6)' : 'rgba(46,32,20,.55)'; g.fill('evenodd');
+  } else if (S.params.miscues) {
+    // кольцо у края: 16–17 мм — небольшой риск кикса на силе
+    g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.arc(c, c, rad * Ph.MISCUE_SAFE / VW, 0, 2 * Math.PI, true);
     g.fillStyle = red ? 'rgba(40,8,14,.45)' : 'rgba(170,25,45,.5)'; g.fill('evenodd');
     g.save(); g.setLineDash([3, 3]); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1;
-    g.beginPath(); g.arc(c, c, rad * Ph.MISCUE_SAFE / MAXOFF, 0, 2 * Math.PI); g.stroke(); g.restore();
+    g.beginPath(); g.arc(c, c, rad * Ph.MISCUE_SAFE / VW, 0, 2 * Math.PI); g.stroke(); g.restore();
   }
-  g.strokeStyle = red ? 'rgba(255,255,255,.35)' : 'rgba(60,40,20,.35)'; g.lineWidth = 1;
-  for (const mm of [5, 10, 15]) { g.beginPath(); g.arc(c, c, ring(mm), 0, 2 * Math.PI); g.stroke(); }
+  g.strokeStyle = ink + '.35)'; g.lineWidth = 1;
+  for (const mm of game ? [5] : [5, 10, 15]) { g.beginPath(); g.arc(c, c, ring(mm), 0, 2 * Math.PI); g.stroke(); }
   g.beginPath(); g.moveTo(c - rad, c); g.lineTo(c + rad, c); g.moveTo(c, c - rad); g.lineTo(c, c + rad); g.stroke();
+  if (game) { g.strokeStyle = ink + '.75)'; g.lineWidth = 1.6; g.beginPath(); g.arc(c, c, ring(10), 0, 2 * Math.PI); g.stroke(); }
   // недоступная часть шара: кий туда не провести (борт или шары позади)
   const z = S.zone;
   if (z && z.limited) {
-    const X = (a) => c + a / MAXOFF * rad, Y = (bb) => c - bb / MAXOFF * rad, n = z.bmin.length - 1;
+    const X = (a) => c + a / VW * rad, Y = (bb) => c - bb / VW * rad, n = z.bmin.length - 1;
     const blocked = new Path2D();
     blocked.moveTo(X(z.a0) - 2, c + rad + 2);
-    for (let k = 0; k <= n; k++) blocked.lineTo(X(z.a0 + k * z.da), Y(isFinite(z.bmin[k]) ? z.bmin[k] : MAXOFF * 1.3));
+    for (let k = 0; k <= n; k++) blocked.lineTo(X(z.a0 + k * z.da), Y(isFinite(z.bmin[k]) ? z.bmin[k] : VW * 1.5));
     blocked.lineTo(X(z.a0 + n * z.da) + 2, c + rad + 2); blocked.closePath();
     g.save(); g.beginPath(); g.arc(c, c, rad, 0, 2 * Math.PI); g.clip();
     g.fillStyle = 'rgba(24,17,12,.78)'; g.fill(blocked);
@@ -901,12 +1024,12 @@ function drawSpin() {
     g.strokeStyle = 'rgba(233,196,106,.9)'; g.lineWidth = 1.5; g.stroke();
     g.restore();
   }
-  const x = c + S.spin[0] / MAXOFF * rad, y = c - S.spin[1] / MAXOFF * rad;
+  const x = c + S.spin[0] / VW * rad, y = c - S.spin[1] / VW * rad;
   g.fillStyle = '#3f6fbf'; g.beginPath(); g.arc(x, y, Math.max(5, rad * 0.11), 0, 2 * Math.PI); g.fill();
   g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
-  let read = spinText(false);
-  if (z && z.limited) read += '<br><span class="zn">' + (z.steep ? 'с горы: только верх' : 'ниже мешает ' + blockerName(z.blocker)) + '</span>';
-  $('spinRead').innerHTML = read;
+  const zone = z && z.limited ? (z.steep ? 'с горы: только верх шара' : 'ниже мешает ' + blockerName(z.blocker)) : '';
+  if (game) $('spinRead').innerHTML = zone ? '<span class="zn">' + zone + '</span>' : spinText(true);
+  else $('spinRead').innerHTML = spinText(false) + (zone ? '<br><span class="zn">' + zone + '</span>' : '');
 }
 function updateUI() {
   $('bPlace').setAttribute('aria-pressed', String(S.place));
@@ -926,7 +1049,7 @@ function updateUI() {
 }
 
 // ---------- ввод на столе ----------
-let ptr = null, lastTap = { t: 0, ball: -1 };
+let ptr = null;
 function localXY(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 function pickBall(w) {
   const R = S.sim.R, lim = Math.max(1.3 * R, 22 / V.s);
@@ -989,11 +1112,10 @@ cv.addEventListener('pointerup', (e) => {
   if (!canShoot()) { ptr = null; return; }
   if (S.place) { if (S.drag != null) dropBall(S.drag); S.drag = null; }
   else if (!ptr.moved) {
-    const now = performance.now();
+    // тап по шару — бить этим шаром; на разбое биток один, поэтому тап по шару наводит на него
     if (ptr.ball >= 0 && ptr.ball !== S.sel) {
-      const canPick = !G.match || G.match.phase === 'play';
-      if (canPick && lastTap.ball === ptr.ball && now - lastTap.t < 450) { S.sel = ptr.ball; lastTap = { t: 0, ball: -1 }; if (G.match && G.tapHint) { G.tapHint = false; renderGame(); } }
-      else { aimAt(S.sim.balls[ptr.ball].p); lastTap = { t: now, ball: ptr.ball }; }
+      if (G.match && G.match.phase === 'break') aimAt(S.sim.balls[ptr.ball].p);
+      else S.sel = ptr.ball;
     } else if (ptr.ball < 0) aimAt(w);
   }
   ptr = null; updateUI();
@@ -1004,8 +1126,8 @@ cv.addEventListener('wheel', (e) => { if (S.moving || S.place) return; e.prevent
 // ---------- точка удара, сила, наводка ----------
 let spinTap = 0;
 function spinFrom(e) {
-  const r = spc.getBoundingClientRect(), c = r.width / 2;
-  const a = (e.clientX - r.left - c) / c * MAXOFF, b = -(e.clientY - r.top - c) / c * MAXOFF;
+  const r = spc.getBoundingClientRect(), c = r.width / 2, VW = spinView();
+  const a = (e.clientX - r.left - c) / c * VW, b = -(e.clientY - r.top - c) / c * VW;
   refreshZone();
   S.spin = clampSpin(a, b); drawSpin(); drawPower(); statusLine(); S.dirty = true;
 }
@@ -1038,16 +1160,29 @@ pw.addEventListener('keydown', (e) => {
   if (k === undefined) return;
   e.preventDefault(); e.stopPropagation(); S.power = Math.max(0, Math.min(1, S.power + k)); updateUI();
 });
-const fine = $('fine');
-let fineX = null;
-fine.addEventListener('pointerdown', (e) => { fineX = e.clientX; try { fine.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } });
-fine.addEventListener('pointermove', (e) => { if (fineX === null) return; S.aim -= (e.clientX - fineX) * 0.0003 * (V.portrait ? -1 : 1); fineX = e.clientX; S.dirty = true; });
-fine.addEventListener('pointerup', () => { fineX = null; });
-fine.addEventListener('pointercancel', () => { fineX = null; });
+// Колесо наводки: палец на 1 пиксель — прицел на 0,014°; рёбра крутятся вместе с пальцем
+const fine = $('fine'), FINE_STEP = 0.00025;
+let fineP = null, ribOff = 0;
+function turnFine(px) {
+  ribOff += px; fine.style.setProperty('--rib', ribOff.toFixed(1) + 'px');
+  if (S.moving || !canShoot()) return;
+  S.aim -= px * FINE_STEP; S.dirty = true;
+}
+fine.addEventListener('pointerdown', (e) => { fineP = [e.clientX, e.clientY]; fine.classList.add('on'); try { fine.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } });
+fine.addEventListener('pointermove', (e) => {
+  if (!fineP) return;
+  const vertical = fine.clientHeight > fine.clientWidth;
+  const d = vertical ? e.clientY - fineP[1] : (e.clientX - fineP[0]) * (V.portrait ? -1 : 1);
+  fineP = [e.clientX, e.clientY];
+  turnFine(d);
+});
+const fineEnd = () => { fineP = null; fine.classList.remove('on'); };
+fine.addEventListener('pointerup', fineEnd);
+fine.addEventListener('pointercancel', fineEnd);
 fine.addEventListener('keydown', (e) => {
-  const k = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+  const k = { ArrowUp: -2, ArrowLeft: -2, ArrowDown: 2, ArrowRight: 2 }[e.key];
   if (!k) return;
-  e.preventDefault(); e.stopPropagation(); S.aim += k * 0.0005; S.dirty = true;
+  e.preventDefault(); e.stopPropagation(); turnFine(k);
 });
 document.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
@@ -1066,7 +1201,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- кнопки ----------
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1600); }
+function toast(msg, ms = 1600) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms); }
 $('bShoot').addEventListener('click', shoot);
 $('bRack').addEventListener('click', () => setup('rack'));
 $('bUndo').addEventListener('click', undo);
@@ -1219,33 +1354,37 @@ function renderGame() {
   if (!m) return;
   const turn = m.phase === 'play' || m.phase === 'break';
   $('score').innerHTML = [0, 1].map(i => '<span class="pl' + (turn && m.current === i ? ' on' : '') + '"><span class="nm">' + esc(m.names[i]) + '</span><b>' + m.score[i] + '</b></span>').join('') +
-    '<span class="meta">до ' + m.target + (m.framesToWin > 1 ? ' · ' + m.frames[0] + ':' + m.frames[1] : '') + '</span>';
+    '<span class="meta">до ' + m.target + (m.framesToWin > 1 ? ', партии ' + m.frames[0] + ':' + m.frames[1] : '') + '</span>';
   const n = m.names.map(esc), cur = n[m.current];
   const off = n[m.offender], vic = n[m.offender === 0 ? 1 : 0];
   const why = m.lastVerdict && m.lastVerdict.foul ? '<span class="why">' + esc(m.lastVerdict.reason) + '</span>' : '';
   let line = '', text = '', acts = [];
-  if (m.phase === 'break') line = 'Разбивает <b>' + cur + '</b> · биток можно двигать в доме';
-  else if (m.phase === 'play') line = 'Бьёт <b>' + cur + '</b>' + (G.tapHint ? ' · двойной ' + (coarse ? 'тап' : 'щелчок') + ' по шару — сменить биток' : '');
+  if (m.phase === 'break') line = 'Разбивает <b>' + cur + '</b>. Биток можно передвинуть в доме.';
+  else if (m.phase === 'play') line = S.note ? esc(S.note) : 'Бьёт <b>' + cur + '</b>.';
   else if (m.phase === 'penalty') {
-    line = '<b>' + vic + '</b> снимает штрафной шар';
+    line = '<b>' + vic + '</b> снимает штрафной шар.';
     text = why + '<b>' + vic + '</b>, ' + (coarse ? 'нажмите' : 'щёлкните') + ' на любой шар на столе — он уйдёт к вам на полку штрафным.';
   } else if (m.phase === 'foul-choice') {
-    line = 'Нарушение · выбирает <b>' + vic + '</b>';
+    line = 'Нарушение. Выбирает <b>' + vic + '</b>.';
     text = why + '<b>' + vic + '</b>, кто бьёт следующий удар?';
     acts = [['self', 'Бью сам', true], ['give', 'Пусть бьёт ' + off]];
   } else if (m.phase === 'break-choice') {
-    line = 'Неправильный разбой · выбирает <b>' + vic + '</b>';
+    line = 'Неправильный разбой. Выбирает <b>' + vic + '</b>.';
     text = why + '<b>' + vic + '</b>, ваш выбор:';
     acts = [['play', 'Играть с этой позиции', true], ['make-play', 'Пусть играет ' + off], ['rerack', 'Расставить и разбить самому'], ['make-rerack', 'Расставить, разбивает ' + off]];
   } else if (m.phase === 'frame-over' || m.phase === 'match-over') {
     const w = m.score[0] >= m.target ? 0 : 1;
-    const res = n[w] + '</b> — ' + m.score[w] + ':' + m.score[1 - w];
+    const res = n[w] + '</b>, ' + m.score[w] + ':' + m.score[1 - w];
     line = (m.phase === 'match-over' ? 'Матч' : 'Партию') + ' выиграл <b>' + res;
     text = (m.phase === 'match-over' ? 'Матч выиграл' : 'Партию выиграл') + ' <b>' + res + (m.framesToWin > 1 ? '. Счёт по партиям ' + m.frames[0] + ':' + m.frames[1] : '') + '.';
     acts = m.phase === 'match-over' ? [['rematch', 'Реванш', true], ['home', 'В меню']] : [['next', 'Следующая партия', true]];
   }
   $('prompt').innerHTML = line;
   $('app').classList.toggle('deciding', !!text);
+  // подсказки по управлению — один раз за запуск
+  const tap = coarse ? 'Нажмите' : 'Щёлкните';
+  if (m.phase === 'break' && !G.hintBreak) { G.hintBreak = true; toast('Тяните по столу, чтобы целиться', 3500); }
+  else if (m.phase === 'play' && !G.hintPlay) { G.hintPlay = true; toast(tap + ' на любой шар, чтобы бить им', 3500); }
   $('decide').innerHTML = text ? '<p>' + text + '</p>' + (acts.length ? '<div class="acts">' + acts.map(a => '<button type="button" data-act="' + a[0] + '"' + (a[2] ? ' class="main"' : '') + '>' + a[1] + '</button>').join('') + '</div>' : '') : '';
 }
 

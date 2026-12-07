@@ -1,16 +1,17 @@
 /* VOICE инструмент мастера: спокойный, точный, клуб поздно вечером
    IDEA турнирный стол 12 футов под лампой; приборы управления — как шкала на кие
    PICTURE стол сверху во весь экран: сукно, губки, шары с номерами, кий и прицел
-   COLOUR тёмный орех #17110d, сукно #0e6b47, слоновая кость #efe6d6, бордовый биток #a3182c
+   COLOUR тёмный орех #17110d, сукно #0f7a51, слоновая кость #efe6d6, бордовый биток #a3182c, латунь #e9c46a
    TYPE Golos Text 700 для заголовка и кнопок + Golos Text 400
-   LAYOUT ноутбук: панель сверху, стол слева, приборы справа; телефон: стол вертикально, приборы снизу */
-:root{color-scheme:dark;--bg:#17110d;--panel:#211811;--panel2:#2a1f17;--edge:#3d2d20;--ink:#efe6d6;--muted:#bfae95;--accent:#a3182c;--accent2:#c42a40;--cloth:#0e6b47;--focus:#e9c46a}
+   LAYOUT только горизонтально: панель сверху, стол слева, приборы справа. Стол — главное; ничто не закрывает сукно,
+   и длина текста никогда не меняет размер стола */
+:root{color-scheme:dark;--bg:#17110d;--panel:#211811;--panel2:#2a1f17;--edge:#3d2d20;--ink:#efe6d6;--muted:#bfae95;--accent:#a3182c;--accent2:#c42a40;--cloth:#0f7a51;--focus:#e9c46a}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:15px/1.4 'Golos Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 'Golos Text',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overscroll-behavior:none}
 button{font:inherit;color:inherit}
-#app{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 172px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top" "stage ctl"}
-#top{grid-area:top;display:flex;align-items:center;gap:6px;padding:6px max(10px,env(safe-area-inset-left)) 6px max(10px,env(safe-area-inset-right));border-bottom:1px solid var(--edge);background:var(--panel);overflow-x:auto;scrollbar-width:none}
+#app{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 176px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top" "stage ctl"}
+#top{grid-area:top;display:flex;align-items:center;gap:6px;padding:6px max(10px,env(safe-area-inset-right)) 6px max(10px,env(safe-area-inset-left));border-bottom:1px solid var(--edge);background:var(--panel);overflow-x:auto;scrollbar-width:none}
 #top::-webkit-scrollbar{display:none}
 #top h1{flex:none;font-size:16px;font-weight:700;margin:0 8px 0 2px;white-space:nowrap;letter-spacing:-.01em}
 .tb{flex:none;height:40px;min-width:44px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2);font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}
@@ -20,47 +21,76 @@ button{font:inherit;color:inherit}
 #stage{grid-area:stage;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% 45%,#2c2016 0%,#17110d 70%)}
 #cwrap{position:relative;flex:1;min-height:0}
 #table{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
-#status{flex:none;padding:2px 12px 8px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:2px;min-height:44px}
+/* строки состояния постоянной высоты: длинный текст обрезается, а не двигает стол */
+#status{flex:none;height:46px;padding:3px 12px 6px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden}
+#st1,#st2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status b{color:var(--ink);font-weight:600}
-#ctl{grid-area:ctl;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;gap:10px;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) 10px;border-left:1px solid var(--edge);background:var(--panel)}
+#status b.risk{color:#ff8a8a}
+#app.game #status{display:none}
+
+/* приборы удара: точка удара сверху, сила и наводка рядом, удар внизу */
+#ctl{grid-area:ctl;position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"spin spin" "read read" "power fine" "shoot shoot";gap:10px 8px;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) 10px;border-left:1px solid var(--edge);background:var(--panel)}
 .cap{font-size:13px;color:var(--muted);text-align:center;white-space:nowrap}
-#spinBox{display:grid;gap:4px;justify-items:center}
+#spinBox{grid-area:spin;display:grid;gap:4px;justify-items:center}
 #spin{width:100%;max-width:150px;aspect-ratio:1;touch-action:none;cursor:crosshair;border-radius:50%;display:block}
-#spinRead{font-size:13px;text-align:center;min-height:2.6em}
+#spinRead{grid-area:read;font-size:13px;line-height:1.3;text-align:center;height:3.9em;overflow:hidden}
 #spinRead .zn{color:var(--focus)}
-#power{position:relative;border:1px solid var(--edge);border-radius:12px;background:#120d0a;touch-action:none;cursor:pointer;overflow:hidden;min-height:44px}
+#app.game #spinRead{height:1.3em;white-space:nowrap;text-overflow:ellipsis}
+#power{grid-area:power;position:relative;border:1px solid var(--edge);border-radius:12px;background:#120d0a;touch-action:none;cursor:pointer;overflow:hidden;min-height:44px}
 #powerFill{position:absolute}
 #powerText{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;font-size:15px;text-shadow:0 1px 2px #000;text-align:center;line-height:1.2;pointer-events:none}
-#powerText small{display:block;font-weight:400;font-size:13px;color:var(--muted)}
-#fine{height:44px;white-space:nowrap;border:1px dashed #5a4330;border-radius:12px;display:grid;place-items:center;font-size:13px;color:var(--muted);touch-action:none;cursor:ew-resize;user-select:none;background:repeating-linear-gradient(90deg,transparent 0 11px,#2b2017 11px 12px)}
+#powerText small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+/* наводка — ребристое колесо: крутится под пальцем, золотая риска — середина */
+#fine{grid-area:fine;position:relative;overflow:hidden;border:1px solid var(--edge);border-radius:12px;touch-action:none;cursor:ns-resize;user-select:none;-webkit-user-select:none;background:linear-gradient(90deg,#0e0a07 0%,#2b2017 20%,#4b3827 50%,#2b2017 80%,#0e0a07 100%);min-height:44px}
+#fine .ribs{position:absolute;inset:0;background-image:repeating-linear-gradient(0deg,rgba(0,0,0,.6) 0 2px,rgba(255,228,186,.12) 2px 3px,transparent 3px 10px);background-position:0 var(--rib,0px);-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 24%,#000 76%,transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 24%,#000 76%,transparent 100%)}
+#fine .mark{position:absolute;left:6px;right:6px;top:50%;height:2px;margin-top:-1px;border-radius:2px;background:var(--focus);box-shadow:0 0 8px rgba(233,196,106,.55)}
+#fine .fcap{position:absolute;left:0;right:0;bottom:5px;text-align:center;font-size:11px;color:var(--muted);pointer-events:none}
+#fine.on{border-color:var(--focus)}
 .big{height:56px;border:0;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;font-size:18px;cursor:pointer;box-shadow:inset 0 -3px 0 #5c0f1a}
 .big:active{transform:translateY(1px)}
 .big[data-state=moving]{background:#4a3524;box-shadow:inset 0 -3px 0 #2a1d13}
-@media (orientation:portrait),(max-width:640px){
-#app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"top" "stage" "ctl"}
-#ctl{grid-template-columns:92px minmax(0,1fr) 92px;grid-template-rows:auto auto;grid-template-areas:"spin power shoot" "spin fine shoot";border-left:0;border-top:1px solid var(--edge);padding:8px max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));gap:8px}
-#spinBox{grid-area:spin;align-content:center}
-#spin{max-width:84px}
-#spinRead{display:none}
-#power{grid-area:power;min-height:48px}
-#fine{grid-area:fine;height:40px}
-#fine .lg{display:none}
-.big{grid-area:shoot;height:auto;font-size:17px}
-#ctl .cap.spinCap{display:none}
-#top h1{display:none}
-}
+.big:disabled{background:#3a2a1c;color:var(--muted);box-shadow:none;cursor:default}
+#bShoot{grid-area:shoot}
+
+/* телефон горизонтально: всё ниже и плотнее, стол как можно крупнее */
 @media (orientation:landscape) and (max-height:540px){
-#app{grid-template-columns:minmax(0,1fr) 150px}
+#app{grid-template-columns:minmax(0,1fr) 152px}
 #top{padding-top:4px;padding-bottom:4px}
 .tb{height:36px}
-#ctl{grid-template-rows:auto minmax(0,1fr) auto auto;gap:6px;padding-top:6px}
-#ctl .cap.spinCap,#spinRead{display:none}
-#spin{max-width:84px}
-#fine{height:36px}
-#fine .lg{display:none}
-.big{height:46px;font-size:16px}
-#status{min-height:38px;padding-bottom:4px}
+#ctl{gap:6px;padding-top:8px}
+#ctl .cap.spinCap{display:none}
+#spin{max-width:104px}
+#spinRead{height:1.3em;white-space:nowrap;text-overflow:ellipsis}
+#bShoot{height:46px;font-size:16px}
+#status{height:40px}
 }
+@media (orientation:landscape) and (max-height:380px){
+#spin{max-width:88px}
+#bShoot{height:42px}
+#ctl{padding-bottom:max(6px,env(safe-area-inset-bottom))}
+}
+
+/* вертикально стол не помещается: на телефоне просим повернуть, остальное — запасной вид */
+@media (orientation:portrait){
+#app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"top" "stage" "ctl"}
+#ctl{grid-template-columns:92px minmax(0,1fr) 92px;grid-template-rows:auto auto;grid-template-areas:"spin power shoot" "spin fine shoot";border-left:0;border-top:1px solid var(--edge);padding:8px max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));gap:8px}
+#spinBox{align-content:center}
+#spin{max-width:84px}
+#spinRead{display:none}
+#power{min-height:48px}
+#fine{height:40px;cursor:ew-resize}
+#fine .ribs{background-image:repeating-linear-gradient(90deg,rgba(0,0,0,.6) 0 2px,rgba(255,228,186,.12) 2px 3px,transparent 3px 10px);background-position:var(--rib,0px) 0;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 24%,#000 76%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 24%,#000 76%,transparent 100%)}
+#fine .mark{left:50%;right:auto;top:6px;bottom:6px;width:2px;height:auto;margin:0 0 0 -1px}
+#bShoot{height:auto;font-size:17px}
+#ctl .cap.spinCap{display:none}
+#top h1{display:none}
+#bHome .lg{display:none}
+}
+#rotate{position:fixed;inset:0;z-index:25;display:none;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--bg);color:var(--ink);text-align:center}
+#rotate svg{color:var(--focus)}
+#rotate p{margin:0;font-size:18px;font-weight:600;max-width:16em}
+@media (orientation:portrait) and (max-width:900px){#rotate{display:grid}}
+
 #lab{position:fixed;top:0;right:0;bottom:0;width:min(400px,94vw);background:var(--panel);border-left:1px solid var(--edge);box-shadow:-12px 0 40px rgba(0,0,0,.45);transform:translateX(102%);transition:transform .22s ease;display:flex;flex-direction:column;z-index:10}
 #lab.open{transform:none}
 #labHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid var(--edge)}
@@ -72,7 +102,6 @@ button{font:inherit;color:inherit}
 .row output{font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink);font-weight:600}
 .row input{grid-column:1/-1;width:100%;height:28px;accent-color:var(--accent2)}
 .row input.chk{grid-column:2;grid-row:1;width:24px;height:24px}
-#status b.risk{color:#ff8a8a}
 .row .hint{grid-column:1/-1;font-size:13px;color:var(--muted)}
 #labFoot{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px;border-top:1px solid var(--edge)}
 #labFoot .tb{flex:1}
@@ -83,22 +112,31 @@ button{font:inherit;color:inherit}
 #menu.open{display:grid}
 #menu button{height:44px;text-align:left;padding:0 12px;border:0;background:transparent;border-radius:8px;font-size:15px;cursor:pointer}
 #menu button:hover,#menu button:focus-visible{background:#3a2a1c;outline:none}
-#toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;background:#000c;color:var(--ink);padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+#toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);width:max-content;max-width:min(560px,90vw);text-align:center;background:rgba(10,7,5,.9);border:1px solid var(--edge);color:var(--ink);padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
 #toast.show{opacity:1}
+
+/* партия */
 #app.game .lab-only{display:none}
 #app:not(.game) .game-only{display:none}
-#score{display:flex;align-items:center;gap:6px;flex:0 1 auto;margin-right:auto;font-size:14px}
-#score .pl{display:flex;align-items:center;gap:8px;flex:0 1 auto;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2)}
+#app.game #top{gap:8px}
+#score{display:flex;align-items:center;gap:6px;flex:none;font-size:14px}
+#score .pl{display:flex;align-items:center;gap:8px;flex:none;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2)}
 #score .pl.on{border-color:var(--focus);box-shadow:inset 0 0 0 1px var(--focus)}
 #score .pl b{flex:none;font-size:18px;font-variant-numeric:tabular-nums;min-width:1.2em;text-align:right}
-#score .nm{max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#score .nm{max-width:8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #score .meta{flex:none;color:var(--muted);font-size:13px;white-space:nowrap;margin-left:2px}
-/* строка хода — узкая плашка над верхним бортом, сукно не закрывает и касания пропускает */
-#prompt{position:absolute;left:50%;top:6px;transform:translateX(-50%);max-width:calc(100% - 16px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(23,17,13,.88);border:1px solid var(--edge);border-radius:999px;padding:4px 14px;font-size:14px;line-height:20px;z-index:3;pointer-events:none}
-#prompt:empty{display:none}
-#prompt b{font-weight:700;color:#fff}
+/* строка хода — в верхней панели, одна строка: стол не закрывает и не двигает */
+#prompt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;color:var(--muted);padding:0 4px}
+#prompt b{color:var(--ink);font-weight:700}
+@media (max-width:999px){#app.game #bAids,#app.game #bSound{display:none}}
+@media (max-width:820px){#score .meta{display:none}#score .nm{max-width:6.5em}}
+@media (orientation:landscape) and (max-height:540px){
+#score .pl{height:36px;padding:0 10px;gap:6px}
+#bHome .lg{display:none}
+#prompt{font-size:13px}
+#toast{top:54px;font-size:13px;padding:6px 12px}
+}
 /* выбор после нарушения и конец партии — на месте приборов удара, стол остаётся открытым */
-#ctl{position:relative}
 #decide{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;justify-content:center;gap:12px;padding:12px;background:var(--panel);border-left:1px solid var(--edge)}
 #decide:not(:empty){display:flex}
 #decide p{margin:0;font-size:15px;text-wrap:pretty}
@@ -108,11 +146,23 @@ button{font:inherit;color:inherit}
 #decide .acts button{min-height:48px;padding:6px 10px;border:1px solid var(--edge);border-radius:12px;background:var(--panel2);font-weight:600;font-size:15px;line-height:1.2;cursor:pointer}
 #decide .acts button.main{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:inset 0 -3px 0 #5c0f1a}
 #decide .acts button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-#app.game ~ #toast{top:104px}
-.big:disabled{background:#3a2a1c;color:var(--muted);box-shadow:none;cursor:default}
-#home{position:fixed;inset:0;z-index:30;display:none;place-items:center;background:rgba(10,7,5,.8);backdrop-filter:blur(3px);padding:16px;overflow:auto}
-#home.open{display:grid}
-.card{width:min(440px,100%);background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+@media (orientation:landscape) and (max-height:540px){
+#decide{gap:8px;padding:8px}
+#decide p{font-size:13px}
+#decide .why{font-size:12px;margin-bottom:4px}
+#decide .acts{gap:6px}
+#decide .acts button{min-height:40px;font-size:13px;padding:4px 8px}
+}
+@media (orientation:portrait){
+#decide{inset:auto 0 0 0;min-height:100%;border-left:0;border-top:1px solid var(--edge);padding:10px max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));gap:10px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+#decide .acts{grid-template-columns:1fr 1fr}
+#decide .acts button:only-child{grid-column:1/-1}
+}
+
+/* меню */
+#home{position:fixed;inset:0;z-index:30;display:none;background:rgba(10,7,5,.82);backdrop-filter:blur(3px);padding:16px max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left));overflow:auto}
+#home.open{display:flex}
+.card{margin:auto;width:min(440px,100%);background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .card h1{font-size:32px;line-height:1.05;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
 .card .sub{margin:0 0 16px;color:var(--muted)}
 .names{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
@@ -136,20 +186,19 @@ legend{font-size:14px;color:var(--muted);padding:0}
 .opt .seg span{min-height:40px;font-size:13px}
 .card .links{display:flex;gap:8px;margin-top:12px}
 .card .links .tb{flex:1}
-@media (orientation:portrait),(max-width:640px){
-#bHome .lg{display:none}
-#app.game #bAids,#app.game #bSound{display:none}
-#score .pl{padding:0 10px;gap:6px}
-#decide{inset:auto 0 0 0;min-height:100%;border-left:0;border-top:1px solid var(--edge);padding:10px max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));gap:10px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
-#decide .acts{grid-template-columns:1fr 1fr}
-#decide .acts button:only-child{grid-column:1/-1}
-#decide .acts button{min-height:44px;font-size:14px}
-#prompt{font-size:13px;padding:3px 12px}
-#app.deciding #status{visibility:hidden}
-}
+/* телефон горизонтально: меню в две колонки, чтобы всё было видно без прокрутки */
 @media (orientation:landscape) and (max-height:540px){
-#decide{gap:8px;padding:8px}
-#decide p{font-size:14px}
-#decide .acts button{min-height:40px;font-size:14px}
+.card{width:min(800px,100%);padding:14px 18px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-areas:"title opts" "resume opts" "form opts" "form links";column-gap:22px;align-items:start}
+.card h1{grid-area:title;font-size:24px;margin-bottom:10px}
+.card .sub{display:none}
+#bResume{grid-area:resume;height:46px;margin-bottom:10px}
+#newGame{grid-area:form}
+.card .opts{grid-area:opts;margin-top:0;padding-top:0;border-top:0}
+.card .links{grid-area:links;margin-top:8px}
+.names{margin-bottom:6px}
+.card input[type=text]{height:40px}
+.seg{margin:2px 0 8px}
+.seg span{min-height:38px;font-size:13px}
+.card .big{height:46px;font-size:16px}
 }
-@media (prefers-reduced-motion:reduce){#lab{transition:none}}
+@media (prefers-reduced-motion:reduce){#lab,#toast{transition:none}}

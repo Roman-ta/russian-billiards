@@ -1387,7 +1387,14 @@ function botCall(kind, state) {
     }
     if (BC.worker) {
       const id = ++BC.seq;
-      BC.wait.set(id, (r) => { if (r === undefined) local(); else resolve(r); });
+      // воркер молчит дольше 20 с — считаем его сломанным и дальше считаем в основном потоке
+      const timer = setTimeout(() => {
+        if (!BC.wait.has(id)) return;
+        if (BC.worker) BC.worker.terminate();
+        BC.failed = true; BC.worker = null;
+        const all = [...BC.wait.values()]; BC.wait.clear(); for (const f of all) f(undefined);
+      }, 20000);
+      BC.wait.set(id, (r) => { clearTimeout(timer); if (r === undefined) local(); else resolve(r); });
       BC.worker.postMessage({ id, kind, state });
     } else local();
   });

@@ -571,11 +571,9 @@ function drawLayer() {
     g.beginPath(); pp.inner.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
     g.strokeStyle = 'rgba(205,255,228,.32)'; g.lineWidth = 1.5 * px; g.stroke();
   }
-  // линия дома и отметки
+  // линия дома; точек на сукне нет — так решил чемпион
   g.strokeStyle = 'rgba(255,255,255,.13)'; g.lineWidth = px;
   g.beginPath(); g.moveTo(-L / 4, -W / 2); g.lineTo(-L / 4, W / 2); g.stroke();
-  g.fillStyle = 'rgba(255,255,255,.6)';
-  for (const x of [-L / 4, 0, L / 4]) { g.beginPath(); g.arc(x, 0, 2.2 * px, 0, 2 * Math.PI); g.fill(); }
   // марки — перламутровые ромбы на брусе
   const sl = Math.max(0.012, 4.5 * px), sw = sl * 0.55;
   const sight = (x, y, horiz) => {
@@ -627,8 +625,8 @@ function castRay(b, ang) {
   return { t: best, hit, g: [b.p[0] + ux * best, b.p[1] + uy * best], u: [ux, uy] };
 }
 
-// Прицел: сплошная светлая линия на тёмной подложке (видна на любом сукне) до «призрака» —
-// места, где биток коснётся прицельного. Дальше короткие линии: прицельный со стрелкой, биток — пунктиром.
+// Прицел: сплошные белые линии на тёмной подложке (видны на любом сукне): до «призрака» — места,
+// где биток коснётся прицельного, дальше короткие пути прицельного и своего (битка с учётом винта).
 function strokeAim(path, color, width, dash) {
   const px = 1 / V.s;
   ctx.setLineDash(dash ? dash.map(d => d * px) : []);
@@ -643,28 +641,17 @@ function ghostBall(g) {
   ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 3.6 * px; ctx.stroke();
   ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 1.6 * px; ctx.stroke();
 }
-function arrowHead(p, d, size) {
-  const s = size / V.s, n = [-d[1], d[0]];
-  ctx.beginPath();
-  ctx.moveTo(p[0] + d[0] * s, p[1] + d[1] * s);
-  ctx.lineTo(p[0] - d[0] * s * 0.5 + n[0] * s * 0.75, p[1] - d[1] * s * 0.5 + n[1] * s * 0.75);
-  ctx.lineTo(p[0] - d[0] * s * 0.5 - n[0] * s * 0.75, p[1] - d[1] * s * 0.5 - n[1] * s * 0.75);
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(0,0,0,.42)'; ctx.lineWidth = 2.4 / V.s; ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,.97)'; ctx.fill();
-}
-// ломаная pts от индекса from до to, не длиннее len; возвращает путь, конец и направление в конце
+// ломаная pts от индекса from до to, не длиннее len
 function polyPath(pts, from, to, len) {
   const p = new Path2D(); p.moveTo(pts[from][0], pts[from][1]);
-  let left = len, end = pts[from], dir = [1, 0];
+  let left = len;
   for (let k = from + 1; k <= to && left > 0; k++) {
     const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], d = Math.hypot(dx, dy);
     if (d < 1e-9) continue;
-    dir = [dx / d, dy / d];
-    if (d >= left) { const f = left / d; end = [pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f]; p.lineTo(end[0], end[1]); left = 0; break; }
-    end = pts[k]; p.lineTo(end[0], end[1]); left -= d;
+    if (d >= left) { const f = left / d; p.lineTo(pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f); break; }
+    p.lineTo(pts[k][0], pts[k][1]); left -= d;
   }
-  return { p, end, dir };
+  return p;
 }
 function segPath(a, b) { const p = new Path2D(); p.moveTo(a[0], a[1]); p.lineTo(b[0], b[1]); return p; }
 
@@ -676,16 +663,13 @@ function drawPrediction(b, pr) {
   const end = pr.cb.length - 1, mi = pr.markIdx >= 0 ? pr.markIdx : end;
   let k0 = 0;
   while (k0 < mi && Math.hypot(pr.cb[k0][0] - b.p[0], pr.cb[k0][1] - b.p[1]) < R) k0++;
-  const main = k0 < mi ? polyPath(pr.cb, k0, mi, Infinity).p : segPath([b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R], pr.cb[mi]);
+  const main = k0 < mi ? polyPath(pr.cb, k0, mi, Infinity) : segPath([b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R], pr.cb[mi]);
   strokeAim(main, 'rgba(255,255,255,.93)', 2);
   if (pr.contact) {
     ghostBall(pr.contact);
-    if (pr.obPath && pr.obPath.length > 1) {
-      const o = polyPath(pr.obPath, 0, pr.obPath.length - 1, L);
-      strokeAim(o.p, 'rgba(255,255,255,.96)', 2.6); arrowHead(o.end, o.dir, 7);
-    }
-    if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L).p, 'rgba(240,204,120,.95)', 2, [6, 5]);
-  } else if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L).p, 'rgba(255,255,255,.55)', 1.6, [5, 5]);
+    if (pr.obPath && pr.obPath.length > 1) strokeAim(polyPath(pr.obPath, 0, pr.obPath.length - 1, L), 'rgba(255,255,255,.96)', 2.4);
+    if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L), 'rgba(255,255,255,.92)', 2);
+  } else if (end > mi) strokeAim(polyPath(pr.cb, mi, end, L), 'rgba(255,255,255,.92)', 2);
 }
 
 function drawAim(b) {
@@ -700,13 +684,13 @@ function drawAim(b) {
   ghostBall(g);
   if (S.aids === 'off') return;
   if (ray.hit.type === 'ball') {
-    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]), e = [o.p[0] + n[0] * L, o.p[1] + n[1] * L];
-    strokeAim(segPath([o.p[0] + n[0] * R, o.p[1] + n[1] * R], e), 'rgba(255,255,255,.96)', 2.6); arrowHead(e, n, 7);
+    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]);
+    strokeAim(segPath([o.p[0] + n[0] * R, o.p[1] + n[1] * R], [o.p[0] + n[0] * L, o.p[1] + n[1] * L]), 'rgba(255,255,255,.96)', 2.4);
     const dp = ray.u[0] * n[0] + ray.u[1] * n[1], tg = [ray.u[0] - dp * n[0], ray.u[1] - dp * n[1]], tl = Math.hypot(tg[0], tg[1]);
-    if (tl > 0.02) strokeAim(segPath(g, [g[0] + tg[0] / tl * L, g[1] + tg[1] / tl * L]), 'rgba(240,204,120,.95)', 2, [6, 5]);
+    if (tl > 0.02) strokeAim(segPath(g, [g[0] + tg[0] / tl * L, g[1] + tg[1] / tl * L]), 'rgba(255,255,255,.92)', 2);
   } else {
     const n = ray.hit.n, dp = ray.u[0] * n[0] + ray.u[1] * n[1], rf = [ray.u[0] - 2 * dp * n[0], ray.u[1] - 2 * dp * n[1]];
-    strokeAim(segPath(g, [g[0] + rf[0] * L, g[1] + rf[1] * L]), 'rgba(255,255,255,.55)', 1.6, [5, 5]);
+    strokeAim(segPath(g, [g[0] + rf[0] * L, g[1] + rf[1] * L]), 'rgba(255,255,255,.92)', 2);
   }
 }
 

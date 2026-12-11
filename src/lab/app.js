@@ -2,6 +2,8 @@
 // Код пока на JavaScript, физика и правила — из TypeScript-ядра.
 import * as Ph from '../physics/index.ts';
 import * as Game from '../game/index.ts';
+import * as Bot from '../bot/index.ts';
+import BotWorker from '../bot/worker.ts?worker&inline';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import './lab.css';
@@ -80,11 +82,19 @@ const S = {
 S.sim = new Ph.Sim(S.params);
 S.scratch = new Ph.Sim(S.params);
 // партия: match — ход партии (null — режим лаборатории), rec — запись идущего удара для судейства
-const G = { match: null, rec: null, opts: null, dragCue: false, hintPlay: false, hintBreak: false };
-const canShoot = () => !G.match || G.match.phase === 'break' || G.match.phase === 'play';
+const G = { match: null, rec: null, opts: null, dragCue: false, hintPlay: false, hintBreak: false,
+  // bot — { level } в партии против бота; бот всегда второй игрок
+  bot: null, botBusy: false, botAiming: false, botLine: '', botSeed: 1, saved: null };
+const BOT = 1;
+/** Сейчас бьёт бот (разбой или обычный удар) */
+const botTurn = () => !!(G.match && G.bot && (G.match.phase === 'break' || G.match.phase === 'play') && G.match.current === BOT);
+/** Может ли человек бить: в лаборатории всегда, в партии — в свою очередь */
+const canShoot = () => !G.match || ((G.match.phase === 'break' || G.match.phase === 'play') && !botTurn());
+/** Прицел виден, когда бьёт человек и когда целится бот */
+const showAim = () => canShoot() || G.botAiming;
 // В партии точка удара ограничена второй линией круга — 10 мм от центра шара, так кикс не получится.
 // Круг в партии показывает 12 мм от центра, чтобы разрешённая часть была крупной.
-const GAME_SPIN = 10 / 34, GAME_VIEW = 12 / 34;
+const GAME_SPIN = Game.GAME_SPIN_MAX, GAME_VIEW = 12 / 34;
 const spinMax = () => (G.match ? GAME_SPIN : MAXOFF);
 const spinView = () => (G.match ? GAME_VIEW : MAXOFF);
 
@@ -321,33 +331,9 @@ function refreshZone() {
   if (Math.abs(c[0] - S.spin[0]) > 1e-9 || Math.abs(c[1] - S.spin[1]) > 1e-9) { S.spin = c; changed = true; }
   return changed;
 }
-function zoneBmin(z, a) {
-  const t = (a - z.a0) / z.da, n = z.bmin.length - 1;
-  const k = Math.max(0, Math.min(n, Math.floor(t))), k2 = Math.min(n, k + 1), f = Math.max(0, Math.min(1, t - k));
-  const b1 = z.bmin[k], b2 = z.bmin[k2];
-  if (!isFinite(b1) || !isFinite(b2)) return Math.max(b1, b2);
-  return b1 + (b2 - b1) * f;
-}
-function clampSpin(a, b) {
-  const M = spinMax(), m = Math.hypot(a, b);
-  if (m > M) { a *= M / m; b *= M / m; }
-  const z = S.zone;
-  if (!z || !z.limited) return [a, b];
-  const lim = zoneBmin(z, a);
-  if (isFinite(lim) && b >= lim) return [a, b];
-  // сначала просто поднимаем точку до границы на той же вертикали — винт не меняется
-  if (isFinite(lim) && lim <= Math.sqrt(Math.max(0, M * M - a * a))) return [a, lim];
-  let best = null, bd = Infinity;
-  const consider = (ak, bk) => {
-    const bm = Math.sqrt(Math.max(0, M * M - ak * ak));
-    if (!isFinite(bk) || bk > bm + 1e-9) return;
-    const bb = Math.min(bm, Math.max(bk, b)), d = Math.hypot(ak - a, bb - b);
-    if (d < bd) { bd = d; best = [ak, bb]; }
-  };
-  consider(a, lim);
-  for (let k = 0; k < z.bmin.length; k++) { const ak = z.a0 + k * z.da; if (Math.abs(ak) <= M) consider(ak, z.bmin[k]); }
-  return best || [0, M];
-}
+// точка удара: одно правило для человека и бота (src/game/spin.ts)
+function zoneBmin(z, a) { return Game.zoneBmin(z, a); }
+function clampSpin(a, b) { return Game.clampSpin(S.zone, a, b, spinMax()); }
 // Невидимый прогон удара для линий прицела (без кикса)
 function prediction() {
   const b = S.sim.balls[S.sel];
@@ -769,7 +755,7 @@ function render() {
     });
   }
   const selB = sim.balls[S.sel];
-  const idle = !S.moving && !S.place && selB && selB.on && canShoot();
+  const idle = !S.moving && !S.place && selB && selB.on && showAim();
   if (!S.moving && selB && selB.on && refreshZone()) { drawSpin(); statusLine(); }
   if (G.match && G.match.phase === 'break' && !S.moving) drawKitchen();
   if (idle) drawAim(selB);
@@ -794,7 +780,7 @@ function render() {
     for (const b of sim.balls) if (b.on) { const [X, Y] = toScreen(b.p[0], b.p[1]); ctx.beginPath(); ctx.arc(X, Y, r * 1.45 + 2, 0, 2 * Math.PI); ctx.stroke(); }
     ctx.setLineDash([]);
   }
-  if (!S.moving && selB && selB.on && canShoot()) {
+  if (!S.moving && selB && selB.on && showAim()) {
     const [X, Y] = toScreen(selB.p[0], selB.p[1]);
     ctx.beginPath(); ctx.arc(X, Y, r * 1.45 + 2, 0, 2 * Math.PI);
     ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 4; ctx.stroke();
@@ -1092,7 +1078,7 @@ cv.addEventListener('pointerup', (e) => {
   if (!ptr || e.pointerId !== ptr.id) return;
   const [X, Y] = localXY(e), w = toWorld(X, Y);
   if (G.dragCue) { G.dragCue = false; ptr = null; updateUI(); return; }
-  if (G.match && G.match.phase === 'penalty') { if (!ptr.moved && ptr.ball >= 0) pickPenalty(ptr.ball); ptr = null; return; }
+  if (G.match && G.match.phase === 'penalty') { if (!ptr.moved && ptr.ball >= 0 && !botActs()) pickPenalty(ptr.ball); ptr = null; return; }
   if (!canShoot()) { ptr = null; return; }
   if (S.place) { if (S.drag != null) dropBall(S.drag); S.drag = null; }
   else if (!ptr.moved) {
@@ -1110,6 +1096,7 @@ cv.addEventListener('wheel', (e) => { if (S.moving || S.place) return; e.prevent
 // ---------- точка удара, сила, наводка ----------
 let spinTap = 0;
 function spinFrom(e) {
+  if (G.match && !canShoot()) return;
   const r = spc.getBoundingClientRect(), c = r.width / 2, VW = spinView();
   const a = (e.clientX - r.left - c) / c * VW, b = -(e.clientY - r.top - c) / c * VW;
   refreshZone();
@@ -1133,6 +1120,7 @@ spc.addEventListener('keydown', (e) => {
 });
 const pw = $('power');
 function powerFrom(e) {
+  if (G.match && !canShoot()) return;
   const r = pw.getBoundingClientRect(), vertical = r.height > r.width;
   const v = vertical ? 1 - (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
   S.power = Math.max(0, Math.min(1, v)); drawPower(); statusLine(); S.dirty = true;
@@ -1171,6 +1159,7 @@ fine.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if ($('home').classList.contains('open')) return;
+  if (G.match && !canShoot() && !S.moving) return;
   if (e.key === ' ') { e.preventDefault(); shoot(); return; }
   if (S.moving) return;
   const step = e.shiftKey ? Math.PI / 180 : 0.0006;
@@ -1262,7 +1251,11 @@ function newMatch(opts) {
   G.opts = opts;
   try { localStorage.setItem(GKEY, JSON.stringify(opts)); } catch (e) { /* хранилище недоступно */ }
   S.moving = false; S.ff = false; G.rec = null; G.dragCue = false;
-  G.match = new Game.Match({ ...opts, seed: Date.now() >>> 0 });
+  stopBot();
+  G.bot = opts.vs === 'bot' ? { level: opts.level } : null;
+  const names = G.bot ? [opts.names[0], Bot.LEVELS[opts.level].title] : opts.names;
+  G.botSeed = (Date.now() % 2147483646) + 1;
+  G.match = new Game.Match({ ...opts, names, seed: Date.now() >>> 0 });
   G.match.startFrame(S.sim);
   $('app').classList.add('game');
   $('home').classList.remove('open');
@@ -1272,14 +1265,15 @@ function newMatch(opts) {
 }
 
 function openHome() {
-  $('bResume').hidden = !G.match || G.match.phase === 'match-over';
+  $('bResume').hidden = !(G.match ? G.match.phase !== 'match-over' : G.saved);
   $('home').classList.add('open');
   const first = $('bResume').hidden ? $('p1') : $('bResume');
   setTimeout(() => first.focus(), 0);
 }
 
 function toLab() {
-  G.match = null; G.rec = null; G.dragCue = false;
+  stopBot();
+  G.match = null; G.rec = null; G.dragCue = false; G.bot = null;
   $('app').classList.remove('game', 'deciding');
   $('home').classList.remove('open');
   setup('rack');
@@ -1343,7 +1337,11 @@ function renderGame() {
   const off = n[m.offender], vic = n[m.offender === 0 ? 1 : 0];
   const why = m.lastVerdict && m.lastVerdict.foul ? '<span class="why">' + esc(m.lastVerdict.reason) + '</span>' : '';
   let line = '', text = '', acts = [];
-  if (m.phase === 'break') line = 'Разбивает <b>' + cur + '</b>. Биток можно передвинуть в доме.';
+  if (botTurn()) line = G.botLine || (m.phase === 'break' ? 'Разбивает <b>' + cur + '</b>.' : (S.note ? esc(S.note) : 'Бьёт <b>' + cur + '</b>.'));
+  else if (botActs()) {
+    line = 'Нарушение. Решает <b>' + vic + '</b>.';
+    text = why + '<b>' + vic + '</b> решает…';
+  } else if (m.phase === 'break') line = 'Разбивает <b>' + cur + '</b>. Биток можно передвинуть в доме.';
   else if (m.phase === 'play') line = S.note ? esc(S.note) : 'Бьёт <b>' + cur + '</b>.';
   else if (m.phase === 'penalty') {
     line = '<b>' + vic + '</b> снимает штрафной шар.';
@@ -1367,14 +1365,171 @@ function renderGame() {
   $('app').classList.toggle('deciding', !!text);
   // подсказки по управлению — один раз за запуск
   const tap = coarse ? 'Нажмите' : 'Щёлкните';
-  if (m.phase === 'break' && !G.hintBreak) { G.hintBreak = true; toast('Тяните по столу, чтобы целиться', 3500); }
-  else if (m.phase === 'play' && !G.hintPlay) { G.hintPlay = true; toast(tap + ' на любой шар, чтобы бить им', 3500); }
+  if (m.phase === 'break' && !G.hintBreak && canShoot()) { G.hintBreak = true; toast('Тяните по столу, чтобы целиться', 3500); }
+  else if (m.phase === 'play' && !G.hintPlay && canShoot()) { G.hintPlay = true; toast(tap + ' на любой шар, чтобы бить им', 3500); }
   $('decide').innerHTML = text ? '<p>' + text + '</p>' + (acts.length ? '<div class="acts">' + acts.map(a => '<button type="button" data-act="' + a[0] + '"' + (a[2] ? ' class="main"' : '') + '>' + a[1] + '</button>').join('') + '</div>' : '') : '';
+  saveMatch();
+  setTimeout(botStep, 0);
 }
+
+// ---------- бот ----------
+// Думает в отдельном потоке (Web Worker); если поток недоступен — в основном, с короткой паузой.
+const BC = { worker: null, failed: false, seq: 0, wait: new Map() };
+function botCall(kind, state) {
+  return new Promise((resolve) => {
+    const local = () => setTimeout(() => { let r = null; try { r = Bot.runTask(kind, state); } catch (err) { r = null; } resolve(r); }, 30);
+    if (!BC.failed && !BC.worker) {
+      try {
+        BC.worker = new BotWorker();
+        BC.worker.onmessage = (e) => { const f = BC.wait.get(e.data.id); if (f) { BC.wait.delete(e.data.id); f(e.data.error ? null : e.data.result); } };
+        BC.worker.onerror = () => { BC.failed = true; BC.worker = null; const all = [...BC.wait.values()]; BC.wait.clear(); for (const f of all) f(undefined); };
+      } catch (err) { BC.failed = true; BC.worker = null; }
+    }
+    if (BC.worker) {
+      const id = ++BC.seq;
+      BC.wait.set(id, (r) => { if (r === undefined) local(); else resolve(r); });
+      BC.worker.postMessage({ id, kind, state });
+    } else local();
+  });
+}
+
+/** Должен ли сейчас действовать бот: бить или решать после нарушения человека */
+function botActs() {
+  const m = G.match;
+  if (!m || !G.bot) return false;
+  if (m.phase === 'break' || m.phase === 'play') return m.current === BOT;
+  if (m.phase === 'penalty' || m.phase === 'foul-choice' || m.phase === 'break-choice') return m.offender !== null && m.offender !== BOT;
+  return false;
+}
+
+function botState() {
+  const m = G.match;
+  G.botSeed = (G.botSeed * 48271) % 2147483647;
+  return { params: S.params, snapshot: S.sim.snapshot(), rule: m.rule, level: G.bot.level, seed: G.botSeed,
+    me: m.score[BOT], opp: m.score[1 - BOT], target: m.target, breakBall: m.breakBall };
+}
+
+let botToken = 0;
+function stopBot() { botToken++; G.botBusy = false; G.botAiming = false; G.botLine = ''; }
+
+/** Плавное изменение за ms миллисекунд: f(k), k от 0 до 1 */
+function tween(ms, f, done) {
+  const t0 = performance.now(), token = botToken;
+  const tick = (now) => {
+    if (token !== botToken) return;
+    const k = Math.min(1, (now - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    f(e); S.dirty = true;
+    if (k < 1) requestAnimationFrame(tick); else done();
+  };
+  requestAnimationFrame(tick);
+}
+
+function botStep() {
+  const m = G.match;
+  if (!m || !botActs() || G.botBusy || S.moving || $('home').classList.contains('open')) return;
+  G.botBusy = true;
+  const token = ++botToken, phase = m.phase, t0 = performance.now();
+  const kind = phase === 'break' ? 'break' : phase === 'play' ? 'shot' : phase === 'penalty' ? 'penalty' : phase;
+  if (kind === 'shot' || kind === 'break') { G.botLine = '<b>' + esc(m.names[BOT]) + '</b> думает…'; renderLine(); }
+  botCall(kind, botState()).then((res) => {
+    if (token !== botToken || G.match !== m || m.phase !== phase) return;
+    // бот не отвечает мгновенно: так за ним можно уследить
+    const wait = Math.max(0, (kind === 'shot' || kind === 'break' ? 500 : 900) - (performance.now() - t0));
+    setTimeout(() => { if (token === botToken) botApply(kind, res, token); }, wait);
+  });
+}
+
+function renderLine() { if (G.match && botTurn()) $('prompt').innerHTML = G.botLine; }
+
+function botApply(kind, res, token) {
+  const m = G.match, name = m.names[BOT];
+  if (kind === 'penalty') {
+    const id = typeof res === 'number' && res >= 0 ? res : S.sim.balls.find(b => b.on)?.id;
+    G.botBusy = false;
+    if (id !== undefined) pickPenalty(id);
+    return;
+  }
+  if (kind === 'foul-choice') {
+    const c = res === 'give' ? 'give' : 'self';
+    m.chooseAfterFoul(c);
+    toast(c === 'self' ? name + ' бьёт сам' : name + ' отдаёт удар вам', 2500);
+    G.botBusy = false; S.pre = null; prepareTurn(); renderGame(); updateUI();
+    return;
+  }
+  if (kind === 'break-choice') {
+    const c = ['play', 'make-play', 'rerack', 'make-rerack'].includes(res) ? res : 'play';
+    m.chooseAfterBadBreak(S.sim, c);
+    toast({ play: name + ' играет с этой позиции', 'make-play': name + ' отдаёт удар вам', rerack: name + ' расставляет и разбивает сам', 'make-rerack': 'Шары расставлены заново: разбиваете вы' }[c], 2800);
+    if (c === 'rerack' || c === 'make-rerack') S.trail = [];
+    G.botBusy = false; S.pre = null; prepareTurn(); renderGame(); updateUI();
+    return;
+  }
+  // удар: если поток ответил пусто — считаем здесь
+  let s = res;
+  if (!s || typeof s.angle !== 'number') { try { s = Bot.runTask(kind, botState()); } catch (err) { s = null; } }
+  if (!s) { G.botBusy = false; return; }
+  G.botLine = '<b>' + esc(name) + '</b>: ' + esc(s.plan);
+  renderLine();
+  const b = S.sim.balls[s.striker];
+  const aimShot = () => {
+    // бот поворачивает кий, ставит точку удара и силу — это видно на экране
+    S.sel = s.striker; G.botAiming = true;
+    const a0 = S.aim, da = ((s.angle - a0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI, p0 = S.power, sp0 = S.spin.slice();
+    tween(750, (k) => {
+      S.aim = a0 + da * k; S.power = p0 + (s.power - p0) * k;
+      S.spin = [sp0[0] + (s.a - sp0[0]) * k, sp0[1] + (s.b - sp0[1]) * k];
+      drawPower(); drawSpin();
+    }, () => setTimeout(() => {
+      if (token !== botToken) return;
+      S.aim = s.angle; S.power = s.power; S.spin = [s.a, s.b];
+      G.botAiming = false; G.botBusy = false;
+      Snd.init();
+      S.pre = S.sim.snapshot();
+      S.last = { sel: s.striker, aim: s.angle, power: s.power, spin: [s.a, s.b], elev: s.elev, risk: 0, miscue: null };
+      startShot();
+    }, 350));
+  };
+  if (s.place && b) {
+    // разбой: бот ставит цветной в доме
+    const p0 = b.p.slice();
+    tween(450, (k) => { b.p = [p0[0] + (s.place[0] - p0[0]) * k, p0[1] + (s.place[1] - p0[1]) * k]; }, aimShot);
+  } else aimShot();
+}
+
+// ---------- сохранение партии ----------
+// Партия переживает выгрузку приложения: после каждого удара и решения она лежит в localStorage.
+const MKEY = 'pyramid-match-v1';
+function saveMatch() {
+  if (!G.match || S.moving) return;
+  try {
+    if (G.match.phase === 'match-over') { localStorage.removeItem(MKEY); G.saved = null; return; }
+    localStorage.setItem(MKEY, JSON.stringify({ m: G.match.toData(), snap: S.sim.snapshot(), bot: G.bot, opts: G.opts, sel: S.sel, aim: S.aim, note: S.note }));
+  } catch (e) { /* хранилище недоступно */ }
+}
+function loadSaved() {
+  try {
+    const d = JSON.parse(localStorage.getItem(MKEY) || 'null');
+    if (d && d.m && d.snap && Array.isArray(d.snap.balls)) G.saved = d;
+  } catch (e) { G.saved = null; }
+}
+function resumeSaved() {
+  const d = G.saved;
+  if (!d) return;
+  stopBot();
+  G.match = Game.Match.fromData(d.m);
+  G.bot = d.bot || null; G.opts = d.opts || G.opts;
+  S.sim.restore(d.snap); S.sim.settle();
+  S.sel = d.sel || 0; S.aim = d.aim || 0; S.note = d.note || '';
+  S.moving = false; S.place = false; S.pre = null; S.last = null; S.trail = []; S.pots = []; S.potted = [];
+  $('app').classList.add('game');
+  $('home').classList.remove('open');
+  prepareTurn(); renderGame(); resize(); updateUI();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveMatch(); });
 
 $('decide').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-act]'), m = G.match;
-  if (!btn || !m || S.moving) return;
+  if (!btn || !m || S.moving || botActs()) return;
   const act = btn.dataset.act;
   if (act === 'self' || act === 'give') m.chooseAfterFoul(act);
   else if (act === 'play' || act === 'make-play' || act === 'rerack' || act === 'make-rerack') {
@@ -1398,18 +1553,40 @@ for (const el of document.querySelectorAll('input[name=aids]')) el.addEventListe
 for (const el of document.querySelectorAll('input[name=snd]')) el.addEventListener('change', () => { if (el.checked) { S.sound = el.value === 'on'; if (S.sound) Snd.init(); saveUi(); updateUI(); } });
 
 $('bHome').addEventListener('click', openHome);
-$('bResume').addEventListener('click', () => { $('home').classList.remove('open'); });
+$('bResume').addEventListener('click', () => {
+  if (G.match) { $('home').classList.remove('open'); setTimeout(botStep, 0); }
+  else resumeSaved();
+});
 $('bToLab').addEventListener('click', toLab);
+let confirmNew = 0;
 $('newGame').addEventListener('submit', (e) => {
   e.preventDefault();
-  const f = e.currentTarget;
+  const f = e.currentTarget, nb = $('bNew');
+  const ongoing = G.match ? G.match.phase !== 'match-over' : !!G.saved;
+  if (ongoing && Date.now() - confirmNew > 4000) {
+    // текущая партия пропадёт — спросим ещё раз прямо на кнопке
+    confirmNew = Date.now();
+    nb.textContent = 'Начать заново? Текущая партия пропадёт'; nb.classList.add('confirm');
+    setTimeout(() => { if (Date.now() - confirmNew >= 4000) { nb.textContent = 'Новая партия'; nb.classList.remove('confirm'); } }, 4100);
+    return;
+  }
+  confirmNew = 0; nb.textContent = 'Новая партия'; nb.classList.remove('confirm');
   const name = (id, def) => ($(id).value.trim() || def).slice(0, 16);
+  const vs = f.elements.vs.value === 'human' ? 'human' : 'bot';
+  const level = Bot.LEVELS[f.elements.level.value] ? f.elements.level.value : 'master';
+  G.saved = null;
+  try { localStorage.removeItem(MKEY); } catch (err) { /* хранилище недоступно */ }
   newMatch({
-    names: [name('p1', 'Игрок 1'), name('p2', 'Игрок 2')],
+    names: [name('p1', 'Игрок 1'), name('p2', 'Игрок 2')], vs, level,
     framesToWin: parseInt(f.elements.frames.value, 10) || 1,
     rule: f.elements.rule.value === 'simple' ? 'simple' : 'fbsr2025'
   });
 });
+function syncVs() {
+  const bot = $('newGame').elements.vs.value !== 'human';
+  $('p2wrap').hidden = bot; $('levelSet').hidden = !bot;
+}
+for (const el of document.querySelectorAll('input[name=vs]')) el.addEventListener('change', syncVs);
 try {
   const saved = JSON.parse(localStorage.getItem(GKEY) || 'null');
   if (saved && Array.isArray(saved.names)) {
@@ -1417,9 +1594,14 @@ try {
     const f = $('newGame');
     for (const r of f.elements.frames) r.checked = r.value === String(saved.framesToWin);
     for (const r of f.elements.rule) r.checked = r.value === saved.rule;
+    if (saved.vs) for (const r of f.elements.vs) r.checked = r.value === saved.vs;
+    if (saved.level) for (const r of f.elements.level) r.checked = r.value === saved.level;
   }
 } catch (e) { /* хранилище недоступно */ }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('home').classList.contains('open') && G.match) $('home').classList.remove('open'); });
+syncVs();
+loadSaved();
+if (G.saved) $('bResume').hidden = false;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('home').classList.contains('open') && G.match) { $('home').classList.remove('open'); setTimeout(botStep, 0); } });
 
 // кнопка «Назад» на Android: закрывает панель или меню, в игре открывает меню, из главного меню — выход
 if (Capacitor.isNativePlatform()) {
@@ -1427,7 +1609,7 @@ if (Capacitor.isNativePlatform()) {
     if ($('lab').classList.contains('open')) { $('lab').classList.remove('open'); return; }
     if ($('menu').classList.contains('open')) { closeMenu(); return; }
     if ($('home').classList.contains('open')) {
-      if (G.match && G.match.phase !== 'match-over') $('home').classList.remove('open');
+      if (G.match && G.match.phase !== 'match-over') { $('home').classList.remove('open'); setTimeout(botStep, 0); }
       else NativeApp.exitApp();
       return;
     }
@@ -1450,6 +1632,6 @@ function start(data) {
   } else setup('rack');
   requestAnimationFrame((t) => { lastTs = t; frame(t); });
 }
-window.PyramidLab = { S, G, setup, shoot, replay, undo, newMatch, openHome, toScreen };
+window.PyramidLab = { S, G, BC, setup, shoot, replay, undo, newMatch, openHome, toScreen, botActs, saveMatch, resumeSaved };
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
 }

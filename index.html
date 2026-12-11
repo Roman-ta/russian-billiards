@@ -67,37 +67,51 @@
 </aside>
 <div id="home" class="open" role="dialog" aria-modal="true" aria-labelledby="homeTitle">
   <div class="card">
-    <h1 id="homeTitle">Русский бильярд</h1>
-    <p class="sub">Свободная пирамида — «американка». Партия до восьми очков, вдвоём на одном устройстве.</p>
-    <button class="big" id="bResume" type="button" hidden>Продолжить партию</button>
-    <form id="newGame">
-      <div class="names">
-        <label>Первый игрок<input type="text" id="p1" value="Игрок 1" maxlength="16" autocomplete="off"></label>
-        <label>Второй игрок<input type="text" id="p2" value="Игрок 2" maxlength="16" autocomplete="off"></label>
-      </div>
+    <div class="cl">
+      <h1 id="homeTitle">Русский бильярд</h1>
+      <p class="sub">Свободная пирамида — «американка». Партия до восьми очков: против бота или вдвоём на одном устройстве.</p>
+      <button class="big" id="bResume" type="button" hidden>Продолжить партию</button>
+      <form id="newGame">
+        <div class="names">
+          <label>Ваше имя<input type="text" id="p1" value="Игрок 1" maxlength="16" autocomplete="off"></label>
+          <label id="p2wrap" hidden>Второй игрок<input type="text" id="p2" value="Игрок 2" maxlength="16" autocomplete="off"></label>
+        </div>
+        <fieldset><legend>Соперник</legend><div class="seg">
+          <label><input type="radio" name="vs" value="bot" checked><span>Бот</span></label>
+          <label><input type="radio" name="vs" value="human"><span>Человек рядом</span></label>
+        </div></fieldset>
+        <fieldset id="levelSet"><legend>Сила бота</legend><div class="seg">
+          <label><input type="radio" name="level" value="novice"><span>Новичок</span></label>
+          <label><input type="radio" name="level" value="amateur"><span>Любитель</span></label>
+          <label><input type="radio" name="level" value="master" checked><span>Мастер</span></label>
+          <label><input type="radio" name="level" value="champion"><span>Чемпион</span></label>
+        </div></fieldset>
+        <button class="big" type="submit" id="bNew">Новая партия</button>
+      </form>
+    </div>
+    <div class="cr">
       <fieldset><legend>Партий до победы в матче</legend><div class="seg">
-        <label><input type="radio" name="frames" value="1" checked><span>1</span></label>
-        <label><input type="radio" name="frames" value="2"><span>2</span></label>
-        <label><input type="radio" name="frames" value="3"><span>3</span></label>
+        <label><input type="radio" name="frames" value="1" form="newGame" checked><span>1</span></label>
+        <label><input type="radio" name="frames" value="2" form="newGame"><span>2</span></label>
+        <label><input type="radio" name="frames" value="3" form="newGame"><span>3</span></label>
       </div></fieldset>
       <fieldset><legend>Правильно завершённый удар</legend><div class="seg">
-        <label><input type="radio" name="rule" value="fbsr2025" checked><span>По правилам ФБСР 2025</span></label>
-        <label><input type="radio" name="rule" value="simple"><span>Упрощённо: шар упал или коснулся борта</span></label>
+        <label><input type="radio" name="rule" value="fbsr2025" form="newGame" checked><span>По правилам ФБСР 2025</span></label>
+        <label><input type="radio" name="rule" value="simple" form="newGame"><span>Упрощённо: шар упал или коснулся борта</span></label>
       </div></fieldset>
-      <button class="big" type="submit">Новая партия</button>
-    </form>
-    <div class="opts">
-      <div class="opt"><span class="ol" id="olAids">Линии прицела</span><div class="seg" role="radiogroup" aria-labelledby="olAids">
-        <label><input type="radio" name="aids" value="phys"><span>Физика</span></label>
-        <label><input type="radio" name="aids" value="geom"><span>Геометрия</span></label>
-        <label><input type="radio" name="aids" value="off"><span>Нет</span></label>
-      </div></div>
-      <div class="opt"><span class="ol" id="olSnd">Звук</span><div class="seg" role="radiogroup" aria-labelledby="olSnd">
-        <label><input type="radio" name="snd" value="on"><span>Вкл</span></label>
-        <label><input type="radio" name="snd" value="off"><span>Выкл</span></label>
-      </div></div>
+      <div class="opts">
+        <div class="opt"><span class="ol" id="olAids">Линии прицела</span><div class="seg" role="radiogroup" aria-labelledby="olAids">
+          <label><input type="radio" name="aids" value="phys"><span>Физика</span></label>
+          <label><input type="radio" name="aids" value="geom"><span>Геометрия</span></label>
+          <label><input type="radio" name="aids" value="off"><span>Нет</span></label>
+        </div></div>
+        <div class="opt"><span class="ol" id="olSnd">Звук</span><div class="seg" role="radiogroup" aria-labelledby="olSnd">
+          <label><input type="radio" name="snd" value="on"><span>Вкл</span></label>
+          <label><input type="radio" name="snd" value="off"><span>Выкл</span></label>
+        </div></div>
+      </div>
+      <div class="links"><button class="tb" type="button" id="bToLab">Лаборатория физики</button></div>
     </div>
-    <div class="links"><button class="tb" type="button" id="bToLab">Лаборатория физики</button></div>
   </div>
 </div>
 <div id="rotate" aria-hidden="true">

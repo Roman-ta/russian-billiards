@@ -48,6 +48,14 @@ export interface Verdict {
 const other = (p: PlayerIdx): PlayerIdx => (p === 0 ? 1 : 0);
 const ballName = (num: number): string => (num === 0 ? 'цветной' : String(num));
 
+/** Партия в виде простых данных: для сохранения и восстановления */
+export interface MatchData {
+  names: [string, string]; target: number; framesToWin: number; rule: CompletionRule;
+  score: [number, number]; frames: [number, number]; current: PlayerIdx; breaker: PlayerIdx; phase: Phase;
+  offender: PlayerIdx | null; frameNo: number; breakBall: number; lastVerdict: Verdict | null;
+  afterPenalty: 'foul-choice' | 'break-choice'; seed: number;
+}
+
 export class Match {
   readonly names: [string, string];
   readonly target: number;
@@ -78,6 +86,21 @@ export class Match {
   }
 
   get opponent(): PlayerIdx { return other(this.current); }
+
+  toData(): MatchData {
+    return { names: [this.names[0], this.names[1]], target: this.target, framesToWin: this.framesToWin, rule: this.rule,
+      score: [this.score[0], this.score[1]], frames: [this.frames[0], this.frames[1]], current: this.current, breaker: this.breaker,
+      phase: this.phase, offender: this.offender, frameNo: this.frameNo, breakBall: this.breakBall, lastVerdict: this.lastVerdict,
+      afterPenalty: this.afterPenalty, seed: this.seed };
+  }
+
+  static fromData(d: MatchData): Match {
+    const m = new Match({ names: d.names, target: d.target, framesToWin: d.framesToWin, rule: d.rule, seed: d.seed });
+    m.score = [d.score[0], d.score[1]]; m.frames = [d.frames[0], d.frames[1]];
+    m.current = d.current; m.breaker = d.breaker; m.phase = d.phase; m.offender = d.offender;
+    m.frameNo = d.frameNo; m.breakBall = d.breakBall; m.lastVerdict = d.lastVerdict; m.afterPenalty = d.afterPenalty;
+    return m;
+  }
   /** Победитель партии (когда она окончена) */
   get frameWinner(): PlayerIdx | null {
     if (this.score[0] >= this.target) return 0;

@@ -178,6 +178,10 @@ legend{font-size:14px;color:var(--muted);padding:0}
 .seg input:checked+span{border-color:var(--focus);background:#3a2a1c}
 .seg input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
 .card .big{width:100%;height:56px;margin-top:6px;font-size:18px}
+.names label[hidden],#levelSet[hidden]{display:none}
+.names:has(#p2wrap[hidden]){grid-template-columns:1fr}
+#bNew.confirm{background:#5c0f1a;box-shadow:inset 0 0 0 2px var(--focus)}
+.cr{margin-top:12px}
 #bResume{margin:0 0 14px}
 .opts{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--edge)}
 .opt{display:grid;gap:4px}
@@ -186,15 +190,19 @@ legend{font-size:14px;color:var(--muted);padding:0}
 .opt .seg span{min-height:40px;font-size:13px}
 .card .links{display:flex;gap:8px;margin-top:12px}
 .card .links .tb{flex:1}
-/* телефон горизонтально: меню в две колонки, чтобы всё было видно без прокрутки */
+/* широкий экран: меню в две независимые колонки — слева с кем играть, справа настройки */
+@media (orientation:landscape) and (min-width:700px){
+.card{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);column-gap:26px;align-items:start}
+.cr{margin-top:0}
+.cr .opts{margin-top:4px;padding-top:0;border-top:0}
+}
+/* телефон горизонтально: всё плотнее, чтобы меню было видно без прокрутки */
 @media (orientation:landscape) and (max-height:540px){
-.card{width:min(800px,100%);padding:14px 18px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-areas:"title opts" "resume opts" "form opts" "form links";column-gap:22px;align-items:start}
-.card h1{grid-area:title;font-size:24px;margin-bottom:10px}
+.card{padding:14px 18px;column-gap:22px}
+.card h1{font-size:24px;margin-bottom:10px}
 .card .sub{display:none}
-#bResume{grid-area:resume;height:46px;margin-bottom:10px}
-#newGame{grid-area:form}
-.card .opts{grid-area:opts;margin-top:0;padding-top:0;border-top:0}
-.card .links{grid-area:links;margin-top:8px}
+#bResume{height:46px;margin-bottom:10px}
+.card .links{margin-top:8px}
 .names{margin-bottom:6px}
 .card input[type=text]{height:40px}
 .seg{margin:2px 0 8px}

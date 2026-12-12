@@ -75,7 +75,8 @@ export class Sim {
     const P = this.P, ball = this.balls[i], R = this.R;
     const elev = (opts.elev !== undefined ? opts.elev : P.cueElev) * DEG;
     let v0 = this.ballSpeedFor(power);
-    let eff = P.spinEff / (1 + Math.pow(v0 / P.spinFade, 2));
+    // вращение растёт с силой, на сильном ударе всё медленнее, но никогда не убывает (раньше убывало — оттяжка на силе пропадала)
+    let eff = P.spinEff / Math.sqrt(1 + Math.pow(v0 / P.spinFade, 2));
     let dev = 0;
     if (opts.miscue) { v0 *= opts.miscue.speed; eff *= opts.miscue.spin; dev = opts.miscue.dev * DEG; }
     const ux = Math.cos(angle), uy = Math.sin(angle);

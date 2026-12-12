@@ -192,17 +192,27 @@ describe('Удар кием', () => {
     expect(lat(25)).toBeLessThan(lat(0) - 0.01);
   });
 
-  it('оттяжка живёт на средней силе и не бесконечна на максимальной', () => {
-    const back = (power: number) => {
-      const t = new Sim({ ...defaultParams(), tableLength: 30 }); t.addBall(0, -0.9, 0); t.addBall(1, 0, 0); t.strike(0, 0, power, 0, -0.5);
-      let cx: number | null = null;
-      while (t.isMoving() && t.time < 60) { t.advance(DT); if (cx === null && hitBall(t)) { cx = t.balls[0].p[0]; t.balls[1].on = false; } }
-      return (cx ?? 0) - t.balls[0].p[0];
-    };
-    const mid = back(0.45), max = back(1.0);
+  /** Откат битка назад после удара в лоб: биток в dist от прицельного, точка удара mm ниже центра */
+  const drawBack = (dist: number, power: number, mm: number): number => {
+    const t = new Sim({ ...defaultParams(), tableLength: 30 }); t.addBall(0, -dist, 0); t.addBall(1, 0, 0); t.strike(0, 0, power, 0, -mm / 34);
+    let cx: number | null = null;
+    while (t.isMoving() && t.time < 60) { t.advance(DT); if (cx === null && hitBall(t)) { cx = t.balls[0].p[0]; t.balls[1].on = false; } }
+    return (cx ?? 0) - t.balls[0].p[0];
+  };
+
+  it('оттяжка живёт на средней силе', () => {
+    const mid = drawBack(0.9, 0.45, 17);
     expect(mid, 'откат на средней силе ' + mid.toFixed(2) + ' м').toBeGreaterThan(0.1);
-    expect(max, 'откат на максимальной ' + max.toFixed(2) + ' м').toBeGreaterThan(0.5);
-    expect(max).toBeLessThan(3.5);
+  });
+
+  it('оттяжка на второй линии (10 мм): чем сильнее удар, тем дальше откат (замечание чемпиона 11.12.2026)', () => {
+    // раньше на силе выше ~65 % вращения становилось меньше, и откат пропадал: «оттяжка вообще не тянет»
+    const back = [0.5, 0.6, 0.7, 0.8, 0.9].map(p => drawBack(0.6, p, 10));
+    const txt = back.map(b => b.toFixed(2)).join(' / ') + ' м';
+    for (let k = 1; k < back.length; k++) expect(back[k], 'откат растёт с силой: ' + txt).toBeGreaterThan(back[k - 1]);
+    expect(back[2], 'на 70 % биток тянет: ' + txt).toBeGreaterThan(1.0);
+    const max = drawBack(0.6, 1.0, 10);
+    expect(max, 'на максимальной не бесконечна: ' + max.toFixed(2) + ' м').toBeLessThan(3);
   });
 
   it('удар сверху в центр: стол добавляет накат, оттяжка слабее', () => {

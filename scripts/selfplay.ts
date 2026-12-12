@@ -5,14 +5,20 @@
 
 import { Sim, DT } from '../src/physics';
 import { Match, ShotRecorder } from '../src/game';
-import { planBreak, planShot, pickPenaltyBall, decideAfterFoul, decideAfterBadBreak, type BotLevel, type BotState } from '../src/bot';
+import { planBreak, planShot, pickPenaltyBall, decideAfterFoul, decideAfterBadBreak, enumerate, pocketAims, potChance, type BotLevel, type BotState } from '../src/bot';
+import { DEG } from '../src/physics';
+
+/** Мерка трудности для статистики: шанс забить с ошибкой руки 0,1° (как видит удар сильный живой игрок) */
+const REF_SIGMA = 0.1 * DEG;
 
 const [l1, l2] = [(process.argv[2] || 'master') as BotLevel, (process.argv[3] || 'master') as BotLevel];
 const frames = Number(process.argv[4] || 4), seed0 = Number(process.argv[5] || 1);
 const levels: [BotLevel, BotLevel] = [l1, l2];
 
-interface Stat { banks: number; bankPots: number; owns: number; ownPots: number; shots: number; pots: number; points: number; fouls: number; safeties: number; misses: number; think: number[]; work: number[]; breaks: number; breakFouls: number; breakPots: number; wins: number }
-const stat = (): Stat => ({ banks: 0, bankPots: 0, owns: 0, ownPots: 0, shots: 0, pots: 0, points: 0, fouls: 0, safeties: 0, misses: 0, think: [], work: [], breaks: 0, breakFouls: 0, breakPots: 0, wins: 0 });
+/** Какие удары выбирает бот: угол резки и путь шара до лузы, сколько из них забито */
+interface Pick { cut: number; d1: number; d2: number; kind: string; pot: boolean; pRef: number; bestRef: number }
+interface Stat { picks: Pick[]; banks: number; bankPots: number; owns: number; ownPots: number; shots: number; pots: number; points: number; fouls: number; safeties: number; misses: number; think: number[]; work: number[]; breaks: number; breakFouls: number; breakPots: number; wins: number }
+const stat = (): Stat => ({ picks: [], banks: 0, bankPots: 0, owns: 0, ownPots: 0, shots: 0, pots: 0, points: 0, fouls: 0, safeties: 0, misses: 0, think: [], work: [], breaks: 0, breakFouls: 0, breakPots: 0, wins: 0 });
 const S: [Stat, Stat] = [stat(), stat()];
 const anomalies: string[] = [];
 
@@ -72,6 +78,8 @@ for (let f = 0; f < frames; f++) {
     if (m.phase === 'foul-choice') { m.chooseAfterFoul(decideAfterFoul(st)); continue; }
     if (m.phase === 'break-choice') { m.chooseAfterBadBreak(sim, decideAfterBadBreak(st)); continue; }
     const isBreak = m.phase === 'break';
+    // самый простой удар, что был на столе (до удара)
+    const bestRef = isBreak ? 0 : enumerate(sim, pocketAims(sim), REF_SIGMA, true, false).reduce((mx, c) => Math.max(mx, c.p), 0);
     const t0 = performance.now();
     const s = isBreak ? planBreak(st) : planShot(st);
     const dt = performance.now() - t0;
@@ -88,6 +96,8 @@ for (let f = 0; f < frames; f++) {
       if (s.plan === 'отыгрыш') me.safeties++;
       if (s.plan.startsWith('дуплет')) { me.banks++; if (got > 0 && !v.foul) me.bankPots++; }
       if (s.plan.startsWith('свояк')) { me.owns++; if (got > 0 && !v.foul) me.ownPots++; }
+      if (s.info) me.picks.push({ cut: s.info.cutDeg, d1: s.info.d1, d2: s.info.d2, kind: s.info.kind, pot: got > 0 && !v.foul,
+        pRef: potChance(s.info.tol, s.info.kind, s.info.cosCut, REF_SIGMA, s.info.elev), bestRef });
       if (v.foul) { me.fouls++; if (process.env.DEBUG) console.log('   нарушение', levels[cur], '| план:', s.plan, '| P≈', s.pPot.toFixed(2), '| сила', s.power.toFixed(2), '|', v.reason); }
       else if (got > 0) { me.pots++; me.points += got; }
       else if (s.plan !== 'отыгрыш') me.misses++;
@@ -103,6 +113,15 @@ for (const i of [0, 1] as const) {
   const s = S[i];
   console.log(`\n${'AB'[i]} (${levels[i]}): побед ${s.wins}; удары ${s.shots}: забил ${s.pots} (${(100 * s.pots / Math.max(1, s.shots - s.safeties)).toFixed(0)}% попыток), очков ${s.points}, промахов ${s.misses}, нарушений ${s.fouls}, отыгрышей ${s.safeties}`);
   console.log(`   дуплетов ${s.banks} (забил ${s.bankPots}), свояков ${s.owns} (забил ${s.ownPots})`);
+  const pk = s.picks, n = Math.max(1, pk.length), pct = (k: number): string => (100 * k / n).toFixed(0) + '%';
+  const bucket = (lo: number, hi: number): string => { const b = pk.filter(x => x.kind !== 'bank' && x.cut >= lo && x.cut < hi); return pct(b.length) + ' (забил ' + b.filter(x => x.pot).length + '/' + b.length + ')'; };
+  const hang = pk.filter(x => x.d2 < 0.15), med = (a: number[]): number => { const z = [...a].sort((x, y) => x - y); return z.length ? z[Math.floor(z.length / 2)] : 0; };
+  console.log(`   выбор: прямые до 15° ${bucket(0, 15)}, 15–40° ${bucket(15, 40)}, 40–60° ${bucket(40, 60)}, 60–70° ${bucket(60, 70)}, тоньше 70° ${bucket(70, 91)}`);
+  const tier = (lo: number, hi: number): string => { const b = pk.filter(x => x.pRef >= lo && x.pRef < hi); return pct(b.length) + ' (забил ' + b.filter(x => x.pot).length + '/' + b.length + ')'; };
+  const odd = pk.filter(x => x.bestRef >= 0.9 && x.pRef < 0.7);
+  console.log(`   трудность выбранного (шанс у сильного человека): простые ≥90% ${tier(0.9, 2)}, средние 60–90% ${tier(0.6, 0.9)}, трудные <60% ${tier(0, 0.6)}`);
+  console.log(`   взял трудный (<70%), когда был простой (≥90%): ${odd.length} из ${pk.length}`);
+  console.log(`   подставки (шар ближе 15 см к лузе) ${pct(hang.length)} (забил ${hang.filter(x => x.pot).length}/${hang.length}); медиана пути битка ${med(pk.map(x => x.d1)).toFixed(2)} м, шара до лузы ${med(pk.map(x => x.d2)).toFixed(2)} м`);
   console.log(`   разбои ${s.breaks}: с забитым ${s.breakPots}, неправильных ${s.breakFouls}; думал в среднем ${avg(s.think).toFixed(0)} мс (макс ${max(s.think).toFixed(0)}), шагов в среднем ${avg(s.work).toFixed(0)}`);
 }
 console.log('\nНеполадки физики:', anomalies.length ? '\n' + [...new Set(anomalies)].slice(0, 40).join('\n') : 'нет');

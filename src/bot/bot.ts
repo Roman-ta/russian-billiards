@@ -10,7 +10,7 @@
 import { DEG, mulberry32, type PhysicsParams, type Rng, type Sim, type Snapshot, type Vec2 } from '../physics';
 import { GAME_SPIN_MAX, clampSpin, clampToKitchen, isFree, kitchenLineX, type BreakChoice, type CompletionRule } from '../game';
 import { Engine, type Outcome, type Shot } from './engine';
-import { enumerate, erf, pathClear, pocketAims, positionValue, type Candidate, type PocketAim } from './geometry';
+import { difficulty, enumerate, erf, pathClear, pocketAims, positionValue, potChance, type Candidate, type PocketAim, type ShotKind } from './geometry';
 import { LEVELS, type BotLevel, type LevelSpec } from './levels';
 
 export interface BotState {
@@ -36,10 +36,12 @@ export interface BotShot extends Shot {
   pPot: number;
   /** Сколько шагов физики потрачено на ход */
   work: number;
+  /** Что за удар выбран (для статистики самоигры): вид, угол резки, путь битка и шара до лузы */
+  info?: { kind: ShotKind; cutDeg: number; d1: number; d2: number; tol: number; cosCut: number; elev: number };
 }
 
-/** Как бот оценивает соперника: разброс прицела крепкого любителя, градусы */
-const OPP_SIGMA = 0.03;
+/** Как бот оценивает соперника: ошибка руки сильного игрока при выборе удара, градусы (как planSigma мастера) */
+const OPP_SIGMA = 0.08;
 /** Вес позиции после удара (выход на следующий шар) */
 const LAMBDA = 0.8;
 /** Чего стоит промах: соперник получает позицию */
@@ -70,6 +72,20 @@ function powerFor(sim: Sim, c: Candidate, arrive: number): number {
 }
 
 interface Variant { name: string; arrive: number; a: number; b: number }
+
+/**
+ * Клапштос для свояка: сколько взять низа, чтобы биток подошёл к шару без вращения и ушёл по касательной.
+ * Оттяжка гаснет на сукне со скоростью 2,5·μ·g; её должно хватить ровно на путь до шара.
+ * Если и на второй линии не хватает, биток придёт с накатом — тогда берём предел.
+ */
+function stunB(sim: Sim, c: Candidate, power: number): number {
+  const P = sim.P, g = 9.81, v0 = sim.ballSpeedFor(power);
+  const mu = P.muSlide + P.muSlideK * v0 * 1.3, eff = P.spinEff / Math.sqrt(1 + Math.pow(v0 / P.spinFade, 2));
+  const disc = v0 * v0 - 2 * mu * g * c.d1;
+  const t = disc > 0 ? (v0 - Math.sqrt(disc)) / (mu * g) : v0 / (mu * g);
+  const b = -(2.5 * mu * g * t) / (2.5 * eff * v0);
+  return Math.max(-0.9 * GAME_SPIN_MAX, Math.min(0, b));
+}
 
 function variantsFor(spec: LevelSpec): Variant[] {
   const M = GAME_SPIN_MAX;
@@ -102,6 +118,7 @@ class Planner {
   readonly spec: LevelSpec;
   readonly eng: Engine;
   readonly aims: PocketAim[];
+  /** Ошибка руки, с которой бот оценивает трудность удара при выборе (рад) — осторожнее, чем рука сильного бота */
   readonly sigma: number;
   readonly rnd: Rng;
 
@@ -109,7 +126,7 @@ class Planner {
     this.spec = LEVELS[st.level];
     this.eng = new Engine(st.params, st.snapshot, Math.round(this.spec.budget * budgetScale));
     this.aims = pocketAims(this.eng.sim);
-    this.sigma = this.spec.aimSigma * DEG;
+    this.sigma = this.spec.planSigma * DEG;
     this.rnd = mulberry32((st.seed ^ 0x9e3779b9) >>> 0);
   }
 
@@ -146,13 +163,13 @@ class Planner {
     return r.lat;
   }
 
-  /** Навести удар: направление кия, при котором шар идёт точно в цель (секущими, 2–6 прогонов) */
-  solve(c: Candidate, v: Variant): number | null {
+  /** Навести удар: направление кия, при котором шар идёт точно в цель (секущими, 2–6 прогонов); start — откуда начать */
+  solve(c: Candidate, v: Variant, start = c.angle): number | null {
     const tolLat = 0.0004;
-    let x0 = c.angle, f0 = this.miss(c, v, x0);
+    let x0 = start, f0 = this.miss(c, v, x0);
     if (f0 === null) {
       // биток задел не тот шар — чуть сдвинем
-      for (const d of [0.002, -0.002, 0.005, -0.005]) { const f = this.miss(c, v, c.angle + d); if (f !== null) { x0 = c.angle + d; f0 = f; break; } }
+      for (const d of [0.002, -0.002, 0.005, -0.005]) { const f = this.miss(c, v, start + d); if (f !== null) { x0 = start + d; f0 = f; break; } }
       if (f0 === null) return null;
     }
     if (Math.abs(f0) < tolLat) return x0;
@@ -302,10 +319,21 @@ class Planner {
     const ready: Aimed[] = [];
     for (const c of cands) {
       if (ready.length >= spec.candidates || (eng.used > 0.35 && ready.length >= 2)) break;
-      const ang = this.solve(c, base);
-      if (ang === null) continue;
-      if (!this.pots(c, base, ang)) continue;
-      ready.push({ cand: c, variant: base, shot: this.shotFor(c, base, ang), p: c.p, exact: false, value: -Infinity });
+      let v0 = base, ang: number | null = null;
+      if (c.kind === 'own') {
+        // свояк с накатом обычно не идёт: биток после касания загибает вперёд. Клапштос, затем оттяжка, затем центр
+        const pw = powerFor(sim, c, ARRIVE.base);
+        for (const b of [stunB(sim, c, pw), -0.85 * GAME_SPIN_MAX, 0]) {
+          v0 = { name: b < -0.6 * GAME_SPIN_MAX ? 'с оттяжкой' : b < -0.02 ? 'клапштосом' : 'в центр', arrive: ARRIVE.base, a: 0, b };
+          ang = this.solve(c, v0);
+          if (ang !== null || eng.spent) break;
+        }
+      } else ang = this.solve(c, base);
+      if (ang === null || !this.pots(c, v0, ang)) continue;
+      const shot = this.shotFor(c, v0, ang);
+      // кий поднят над бортом или шаром — бить труднее
+      const p = potChance(c.tol, c.kind, c.cosCut, this.sigma, shot.elev);
+      ready.push({ cand: c, variant: v0, shot, p, exact: false, value: -Infinity });
     }
     let bestP = ready.reduce((m, a) => Math.max(m, a.p), 0);
     // 2) отыгрыш, если забить трудно
@@ -319,8 +347,9 @@ class Planner {
     for (let vi = 0; vi < vars.length && !eng.spent; vi++) {
       for (const a of top) {
         if (eng.spent) break;
-        const v = vars[vi];
-        const ang = vi === 0 ? a.shot.angle : this.solve(a.cand, v);
+        const v = vi === 0 ? a.variant : vars[vi];
+        if (vi > 0 && a.cand.kind === 'own' && v.b > 0.5 * GAME_SPIN_MAX) continue;
+        const ang = vi === 0 ? a.shot.angle : this.solve(a.cand, v, a.shot.angle);
         if (ang === null) continue;
         const shot = vi === 0 ? a.shot : this.shotFor(a.cand, v, ang);
         const target = a.cand.kind === 'own' ? a.cand.striker : a.cand.object;
@@ -338,7 +367,7 @@ class Planner {
         const w = this.window(o.cand, o.variant, o.shot.angle);
         if (!w) { o.value = -MISS; continue; }
         const mid = (w[0] + w[1]) / 2, half = (w[1] - w[0]) / 2;
-        o.p = Math.max(0.02, erf(half / (this.sigma * Math.SQRT2)));
+        o.p = Math.max(0.02, erf(half / (this.sigma * difficulty(o.cand.cosCut, o.shot.elev) * Math.SQRT2)));
         o.exact = true;
         const target = o.cand.kind === 'own' ? o.cand.striker : o.cand.object;
         if (Math.abs(mid - o.shot.angle) > 1e-9) {
@@ -371,7 +400,13 @@ class Planner {
     if (!pick) pick = this.fallback();
     bestP = pick.p;
     const plan = pick === safe ? 'отыгрыш' : this.describe(pick);
-    return this.execute(pick.shot, plan, bestP);
+    const hard = pick === safe ? difficulty(1, pick.shot.elev) : difficulty(pick.cand.cosCut, pick.shot.elev);
+    const out = this.execute(pick.shot, plan, bestP, undefined, hard);
+    if (pick !== safe && pick.value > -FOUL) {
+      const c = pick.cand;
+      out.info = { kind: c.kind, cutDeg: Math.acos(Math.max(-1, Math.min(1, c.cosCut))) / DEG, d1: c.d1, d2: c.d2, tol: c.tol, cosCut: c.cosCut, elev: pick.shot.elev };
+    }
+    return out;
   }
 
   /** Ничего не нашлось: тихо в ближайший шар, чтобы хотя бы коснуться */
@@ -391,11 +426,11 @@ class Planner {
     return { cand, variant: { name: '', arrive: 0, a: 0, b: 0 }, shot, p: 0, exact: false, value: -FOUL };
   }
 
-  /** Живая рука: разброс направления, силы и точки удара по уровню */
-  execute(s: Shot, plan: string, pPot: number, place?: Vec2): BotShot {
+  /** Живая рука: разброс направления, силы и точки удара по уровню; hard — во сколько раз этот удар труднее обычного */
+  execute(s: Shot, plan: string, pPot: number, place?: Vec2, hard = 1): BotShot {
     const spec = this.spec, rnd = mulberry32((this.st.seed * 2654435761) >>> 0);
     if (place) { this.eng.base = withBall(this.eng.base, s.striker, place); }
-    const angle = s.angle + gauss(rnd) * spec.aimSigma * DEG;
+    const angle = s.angle + gauss(rnd) * spec.aimSigma * hard * DEG;
     const power = Math.min(1, Math.max(0.03, s.power * (1 + gauss(rnd) * spec.powerSigma)));
     const [a, b] = this.spinAt(s.striker, angle, s.a + gauss(rnd) * spec.spinSigma, s.b + gauss(rnd) * spec.spinSigma);
     const elev = this.eng.elevFor(s.striker, angle, a, b);

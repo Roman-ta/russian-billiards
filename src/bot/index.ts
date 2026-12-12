@@ -3,5 +3,5 @@
 export { LEVELS, LEVEL_ORDER, type BotLevel, type LevelSpec } from './levels';
 export { planShot, planBreak, pickPenaltyBall, decideAfterFoul, decideAfterBadBreak, type BotState, type BotShot } from './bot';
 export { Engine, type Shot, type Outcome } from './engine';
-export { enumerate, positionValue, pocketAims, type Candidate } from './geometry';
+export { enumerate, positionValue, pocketAims, potChance, difficulty, type Candidate } from './geometry';
 export { runTask, type BotTask, type BotRequest } from './tasks';

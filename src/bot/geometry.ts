@@ -58,6 +58,29 @@ const OWN_FACTOR = 0.85;
 const BANK_FACTOR = 0.4;
 /** Не играть дуплет у самой лузы: от борта ближе этого к углу или средней лузе, м */
 const BANK_EDGE = 0.1;
+/** Тонкая резка труднее, чем следует из одной геометрии: «толщину» касания глаз оценивает хуже */
+const CUT_K = 0.25;
+/** Поднятый кий: выше этого подъёма бить труднее, градусы; и на сколько градусов подъёма ошибка руки растёт вдвое */
+const ELEV_FREE = 5;
+const ELEV_DOUBLE = 15;
+
+/**
+ * Во сколько раз ошибка руки больше обычной на этом ударе: тонкая резка и поднятый кий.
+ * Резка 45° — в 1,1 раза, 70° — в 1,5, 80° — в 2,2; кий под 20° — в 2 раза.
+ */
+export function difficulty(cosCut: number, elevDeg = 0): number {
+  const cut = 1 + CUT_K * (1 / Math.max(cosCut, 0.17) - 1);
+  const elev = 1 + Math.max(0, elevDeg - ELEV_FREE) / ELEV_DOUBLE;
+  return cut * elev;
+}
+
+/** Вероятность забить: допуск tol (рад) против ошибки руки sigma (рад) с поправкой на трудность и вид удара */
+export function potChance(tol: number, kind: ShotKind, cosCut: number, sigma: number, elevDeg = 0): number {
+  let p = erf(tol / (sigma * difficulty(cosCut, elevDeg) * Math.SQRT2));
+  if (kind === 'own') p *= OWN_FACTOR;
+  else if (kind === 'bank') p *= BANK_FACTOR;
+  return p;
+}
 
 export function pocketAims(sim: Sim): PocketAim[] {
   return sim.T.pockets.map((pk, k) => {
@@ -144,10 +167,7 @@ function score(sim: Sim, kind: ShotKind, margin: number, pa: PocketAim, d1: numb
   if (room <= 0) return { tol: 0, p: 0 };
   const gain = 1 + d1 / (2 * sim.R * Math.max(cosCut, 0.05));
   const tol = TOL_SCALE * room / Math.max(d2, 0.05) / gain;
-  let p = erf(tol / (sigma * Math.SQRT2));
-  if (kind === 'own') p *= OWN_FACTOR;
-  else if (kind === 'bank') p *= BANK_FACTOR;
-  return { tol, p };
+  return { tol, p: potChance(tol, kind, cosCut, sigma) };
 }
 
 /** Забить прицельный шар o битком c в лузу pa */

@@ -1,9 +1,10 @@
-// Экран игры и лаборатория физики: вид стола сверху, удар, меню, партия вдвоём, панель параметров.
-// Код пока на JavaScript, физика и правила — из TypeScript-ядра.
+// Экран игры и лаборатория физики: меню, партия (в 3D, без WebGL — сверху в 2D), лаборатория сверху, панель параметров.
+// Код пока на JavaScript, физика, правила, бот и 3D — из TypeScript.
 import * as Ph from '../physics/index.ts';
 import * as Game from '../game/index.ts';
 import * as Bot from '../bot/index.ts';
 import BotWorker from '../bot/worker.ts?worker&inline';
+import * as View3D from '../view3d/index.ts';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import './lab.css';
@@ -77,7 +78,9 @@ const S = {
   place: false, slow: false, trails: false, aids: 'phys', sound: true,
   moving: false, ff: false, acc: 0, pre: null, last: null, info: null,
   trail: [], trailT: 0, dirty: true, seed: 20261130, potted: [], pots: [], drag: null, hint: true, note: '',
-  zone: null, zoneKey: '', pred: null, predKey: '', paramVer: 0, scratch: null
+  zone: null, zoneKey: '', pred: null, predKey: '', paramVer: 0, scratch: null,
+  // view — стол партии в 3D или сверху; cam — вид в 3D: весь стол или из-за кия
+  view: '3d', cam: 'table', hold: 0, stroke: null
 };
 S.sim = new Ph.Sim(S.params);
 S.scratch = new Ph.Sim(S.params);
@@ -364,8 +367,32 @@ function resize() {
                      : Math.min((r.width - 2 * pad) / ww, (r.height - 2 * pad - foot) / wh);
   V = { s, cx: r.width / 2, cy: (r.height - foot) / 2, portrait, dpr };
   drawLayer();
+  sync3d();
   S.dirty = true;
 }
+
+// ---------- 3D ----------
+// Партия рисуется в 3D, лаборатория — сверху. Нет WebGL — партия остаётся сверху, как раньше.
+const cv3 = $('table3d');
+let v3 = null, v3failed = false, v3ver = -1;
+const use3d = () => !!(G.match && S.view === '3d' && v3);
+function sync3d() {
+  if (v3 && v3ver !== S.paramVer) { v3.dispose(); v3 = null; }
+  if (!v3 && !v3failed && S.view === '3d' && G.match) {
+    try { v3 = new View3D.Table3D(cv3, S.sim); v3.setMode(S.cam); v3ver = S.paramVer; }
+    catch (e) { v3failed = true; v3 = null; toast('3D на этом устройстве недоступно — стол сверху', 3200); }
+  }
+  const on = use3d();
+  $('app').classList.toggle('v3d', on);
+  if (on) {
+    const r = cv.getBoundingClientRect();
+    if (r.width > 10 && r.height > 10) v3.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
+  }
+  $('bCam').textContent = S.cam === 'cue' ? 'Вид: из-за кия' : 'Вид: стол';
+  $('bCam').setAttribute('aria-pressed', String(S.cam === 'cue'));
+}
+/** Точка стола под пальцем: в 3D — луч из камеры на стол */
+const worldXY = (X, Y) => (use3d() ? (v3.worldAt(X, Y) || [1e3, 1e3]) : toWorld(X, Y));
 function worldTf(g) {
   const d = V.dpr, s = V.s;
   if (V.portrait) g.setTransform(0, -s * d, -s * d, 0, V.cx * d, V.cy * d);
@@ -701,6 +728,47 @@ function drawCue(b) {
   void px;
 }
 
+// Те же линии прицела, но точками — для 3D (логика как в drawPrediction и drawAim)
+function polyPts(pts, from, to, len) {
+  const out = [[pts[from][0], pts[from][1]]];
+  let left = len;
+  for (let k = from + 1; k <= to && left > 0; k++) {
+    const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], d = Math.hypot(dx, dy);
+    if (d < 1e-9) continue;
+    if (d >= left) { const f = left / d; out.push([pts[k - 1][0] + dx * f, pts[k - 1][1] + dy * f]); break; }
+    out.push([pts[k][0], pts[k][1]]); left -= d;
+  }
+  return out;
+}
+function aimPolys(b) {
+  const R = S.sim.R, L = S.params.aimLen, lines = [];
+  const pr = prediction();
+  if (pr) {
+    const end = pr.cb.length - 1, mi = pr.markIdx >= 0 ? pr.markIdx : end;
+    let k0 = 0;
+    while (k0 < mi && Math.hypot(pr.cb[k0][0] - b.p[0], pr.cb[k0][1] - b.p[1]) < R) k0++;
+    lines.push({ pts: k0 < mi ? polyPts(pr.cb, k0, mi, Infinity) : [[b.p[0] + Math.cos(S.aim) * R, b.p[1] + Math.sin(S.aim) * R], pr.cb[mi]], w: 2 });
+    if (pr.contact && pr.obPath && pr.obPath.length > 1) lines.push({ pts: polyPts(pr.obPath, 0, pr.obPath.length - 1, L), w: 2.4 });
+    if (end > mi) lines.push({ pts: polyPts(pr.cb, mi, end, L), w: 2 });
+    return { lines, ghost: pr.contact || null };
+  }
+  const ray = castRay(b, S.aim);
+  lines.push({ pts: [[b.p[0] + ray.u[0] * R, b.p[1] + ray.u[1] * R], ray.g], w: 2 });
+  if (!ray.hit) return { lines, ghost: null };
+  const g = ray.g;
+  if (S.aids === 'off') return { lines, ghost: g };
+  if (ray.hit.type === 'ball') {
+    const o = ray.hit.o, n = unit(o.p[0] - g[0], o.p[1] - g[1]);
+    lines.push({ pts: [[o.p[0] + n[0] * R, o.p[1] + n[1] * R], [o.p[0] + n[0] * L, o.p[1] + n[1] * L]], w: 2.4 });
+    const dp = ray.u[0] * n[0] + ray.u[1] * n[1], tg = [ray.u[0] - dp * n[0], ray.u[1] - dp * n[1]], tl = Math.hypot(tg[0], tg[1]);
+    if (tl > 0.02) lines.push({ pts: [g, [g[0] + tg[0] / tl * L, g[1] + tg[1] / tl * L]], w: 2 });
+  } else {
+    const n = ray.hit.n, dp = ray.u[0] * n[0] + ray.u[1] * n[1], rf = [ray.u[0] - 2 * dp * n[0], ray.u[1] - 2 * dp * n[1]];
+    lines.push({ pts: [g, [g[0] + rf[0] * L, g[1] + rf[1] * L]], w: 2 });
+  }
+  return { lines, ghost: g };
+}
+
 // ---------- шары ----------
 const AX6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 function decal(b, axis, X, Y, r, draw) {
@@ -740,7 +808,26 @@ function drawBallAt(b, X, Y, r, alpha) {
   ctx.globalAlpha = 1;
 }
 
+/** Кадр партии в 3D; 2D-холст поверх остаётся прозрачным и только принимает касания */
+function render3d() {
+  const sim = S.sim, selB = sim.balls[S.sel];
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  const idle = !S.moving && !S.place && selB && selB.on && showAim();
+  if (!S.moving && selB && selB.on && refreshZone()) { drawSpin(); statusLine(); }
+  const al = idle ? aimPolys(selB) : { lines: [], ghost: null };
+  const more = v3.render({
+    moving: S.moving, aimBall: idle ? S.sel : -1, aim: S.aim, power: S.power, spin: S.spin,
+    elev: S.zone ? S.zone.elevDeg : S.sim.P.cueElev, lines: al.lines, ghost: al.ghost,
+    ring: !S.moving && selB && selB.on && showAim() ? S.sel : -1,
+    kitchen: !!(G.match && G.match.phase === 'break' && !S.moving),
+    penalty: !!(G.match && G.match.phase === 'penalty'),
+    stroke: S.stroke,
+  }, performance.now());
+  if (more) S.dirty = true;
+}
+
 function render() {
+  if (use3d()) { render3d(); return; }
   const sim = S.sim, R = sim.R, r = R * V.s;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.drawImage(layer, 0, 0);
@@ -819,6 +906,10 @@ function startShot() {
   S.trail = S.sim.balls.map(b => b.on ? [[b.p[0], b.p[1]]] : []);
   S.trailT = S.sim.time; S.potted = [];
   G.rec = G.match ? new Game.ShotRecorder(S.sim, L.sel) : null;
+  const cb = S.sim.balls[L.sel], now = performance.now();
+  // в 3D кий сначала доходит до шара: физика стоит, пока не случится касание
+  S.stroke = use3d() ? { t0: now, ball: L.sel, from: [cb.p[0], cb.p[1]], aim: L.aim, power: L.power, spin: L.spin.slice(), elev: L.elev } : null;
+  S.hold = S.stroke ? now + 110 : 0;
   S.info = S.sim.strike(L.sel, L.aim, L.power, L.spin[0], L.spin[1], { elev: L.elev, miscue: L.miscue });
   S.moving = true; S.ff = false; S.acc = 0; S.hint = false; S.note = '';
   updateUI();
@@ -861,7 +952,7 @@ function drainEvents() {
   }
 }
 function endShot() {
-  S.moving = false; S.ff = false;
+  S.moving = false; S.ff = false; S.stroke = null; S.hold = 0;
   S.sim.settle(); recordTrail();
   if (G.match && G.rec) {
     const v = G.match.afterShot(S.sim, G.rec.finish());
@@ -880,7 +971,9 @@ function endShot() {
 let lastTs = 0;
 function frame(ts) {
   const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)); lastTs = ts;
-  if (S.moving) {
+  if (S.moving && S.hold && ts < S.hold) S.dirty = true;
+  else if (S.moving) {
+    S.hold = 0;
     S.acc += dt * (S.ff ? 8 : S.slow ? 0.2 : 1);
     let n = 0;
     while (S.acc >= Ph.DT && n < 800) {
@@ -1010,6 +1103,7 @@ function updateUI() {
   $('bSound').setAttribute('aria-pressed', String(S.sound));
   for (const el of document.querySelectorAll('input[name=aids]')) el.checked = el.value === S.aids;
   for (const el of document.querySelectorAll('input[name=snd]')) el.checked = el.value === (S.sound ? 'on' : 'off');
+  for (const el of document.querySelectorAll('input[name=view]')) el.checked = el.value === S.view;
   const sb = $('bShoot');
   sb.textContent = S.moving ? 'Быстрее' : 'Удар';
   sb.dataset.state = S.moving ? 'moving' : '';
@@ -1022,7 +1116,7 @@ function updateUI() {
 let ptr = null;
 function localXY(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 function pickBall(w) {
-  const R = S.sim.R, lim = Math.max(1.3 * R, 22 / V.s);
+  const R = S.sim.R, lim = Math.max(1.3 * R, 22 / (use3d() ? v3.pxPerM(w) : V.s));
   let best = -1, bd = lim;
   for (const b of S.sim.balls) { if (!b.on) continue; const d = Math.hypot(b.p[0] - w[0], b.p[1] - w[1]); if (d < bd) { bd = d; best = b.id; } }
   return best;
@@ -1057,26 +1151,31 @@ cv.addEventListener('pointerdown', (e) => {
   if (S.moving) return;
   Snd.init();
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-  const [X, Y] = localXY(e), w = toWorld(X, Y);
-  ptr = { id: e.pointerId, X, Y, moved: false, ball: pickBall(w) };
+  const [X, Y] = localXY(e), w = worldXY(X, Y);
+  ptr = { id: e.pointerId, X, Y, lastX: X, moved: false, ball: pickBall(w) };
   if (S.place && ptr.ball >= 0) S.drag = ptr.ball;
   // разбой: цветной шар можно двигать в пределах дома
   if (G.match && G.match.phase === 'break' && ptr.ball === S.sel) G.dragCue = true;
+  // пока двигаем биток в доме, камера из-за кия стоит на месте
+  if (use3d() && G.dragCue) v3.freeze = true;
 });
 cv.addEventListener('pointermove', (e) => {
   if (!ptr || e.pointerId !== ptr.id) return;
-  const [X, Y] = localXY(e), w = toWorld(X, Y);
+  const [X, Y] = localXY(e), w = worldXY(X, Y);
   if (!ptr.moved && Math.hypot(X - ptr.X, Y - ptr.Y) > 6) ptr.moved = true;
   if (!ptr.moved) return;
   if (G.dragCue) { moveCueInKitchen(w); S.dirty = true; return; }
   if (!canShoot()) return;
+  // вид из-за кия: палец влево-вправо поворачивает кий, камера идёт следом
+  if (use3d() && v3.mode === 'cue' && !S.place) { S.aim -= (X - ptr.lastX) * 0.003; ptr.lastX = X; S.dirty = true; return; }
   if (S.place) { if (S.drag != null) { const b = S.sim.balls[S.drag]; b.p = [w[0], w[1]]; } }
   else aimAt(w);
   S.dirty = true;
 });
 cv.addEventListener('pointerup', (e) => {
   if (!ptr || e.pointerId !== ptr.id) return;
-  const [X, Y] = localXY(e), w = toWorld(X, Y);
+  const [X, Y] = localXY(e), w = worldXY(X, Y);
+  if (v3) v3.freeze = false;
   if (G.dragCue) { G.dragCue = false; ptr = null; updateUI(); return; }
   if (G.match && G.match.phase === 'penalty') { if (!ptr.moved && ptr.ball >= 0 && !botActs()) pickPenalty(ptr.ball); ptr = null; return; }
   if (!canShoot()) { ptr = null; return; }
@@ -1090,7 +1189,7 @@ cv.addEventListener('pointerup', (e) => {
   }
   ptr = null; updateUI();
 });
-cv.addEventListener('pointercancel', () => { ptr = null; S.drag = null; G.dragCue = false; });
+cv.addEventListener('pointercancel', () => { ptr = null; S.drag = null; G.dragCue = false; if (v3) v3.freeze = false; });
 cv.addEventListener('wheel', (e) => { if (S.moving || S.place) return; e.preventDefault(); S.aim += e.deltaY * 0.00012; S.dirty = true; }, { passive: false });
 
 // ---------- точка удара, сила, наводка ----------
@@ -1276,7 +1375,7 @@ function toLab() {
   G.match = null; G.rec = null; G.dragCue = false; G.bot = null;
   $('app').classList.remove('game', 'deciding');
   $('home').classList.remove('open');
-  setup('rack');
+  setup('rack'); sync3d();
 }
 
 /** Перед ударом: каким шаром бить и куда целиться по умолчанию */
@@ -1550,12 +1649,21 @@ $('decide').addEventListener('click', (e) => {
 });
 
 const UKEY = 'pyramid-ui-v1';
-function saveUi() { try { localStorage.setItem(UKEY, JSON.stringify({ aids: S.aids, sound: S.sound })); } catch (e) { /* хранилище недоступно */ } }
+function saveUi() { try { localStorage.setItem(UKEY, JSON.stringify({ aids: S.aids, sound: S.sound, view: S.view, cam: S.cam })); } catch (e) { /* хранилище недоступно */ } }
 try {
   const u = JSON.parse(localStorage.getItem(UKEY) || 'null');
   if (u && ['phys', 'geom', 'off'].includes(u.aids)) S.aids = u.aids;
   if (u && typeof u.sound === 'boolean') S.sound = u.sound;
+  if (u && ['3d', '2d'].includes(u.view)) S.view = u.view;
+  if (u && ['table', 'cue'].includes(u.cam)) S.cam = u.cam;
 } catch (e) { /* хранилище недоступно */ }
+for (const el of document.querySelectorAll('input[name=view]')) el.addEventListener('change', () => { if (el.checked) { S.view = el.value; saveUi(); resize(); updateUI(); } });
+$('bCam').addEventListener('click', () => {
+  S.cam = S.cam === 'cue' ? 'table' : 'cue';
+  if (v3) v3.setMode(S.cam);
+  toast(S.cam === 'cue' ? 'Вид из-за кия: ведите пальцем влево-вправо, чтобы повернуть кий' : 'Вид на весь стол', 2600);
+  saveUi(); sync3d(); S.dirty = true;
+});
 for (const el of document.querySelectorAll('input[name=aids]')) el.addEventListener('change', () => { if (el.checked) { S.aids = el.value; saveUi(); updateUI(); } });
 for (const el of document.querySelectorAll('input[name=snd]')) el.addEventListener('change', () => { if (el.checked) { S.sound = el.value === 'on'; if (S.sound) Snd.init(); saveUi(); updateUI(); } });
 
@@ -1639,6 +1747,8 @@ function start(data) {
   } else setup('rack');
   requestAnimationFrame((t) => { lastTs = t; frame(t); });
 }
-window.PyramidLab = { S, G, BC, setup, shoot, replay, undo, newMatch, openHome, toScreen, botActs, saveMatch, resumeSaved };
+window.PyramidLab = { S, G, BC, setup, shoot, replay, undo, newMatch, openHome, toScreen, botActs, saveMatch, resumeSaved,
+  // для проверок: 3D-вид и мгновенный переход камеры без анимации
+  v3: () => v3, snap3d: () => { if (v3) { v3.camInit = false; S.dirty = true; } } };
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
 }

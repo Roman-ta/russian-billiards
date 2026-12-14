@@ -22,12 +22,13 @@
     <button class="tb lab-only" id="bPlace" aria-pressed="false" title="Перетаскивать шары">Расставить</button>
     <button class="tb lab-only" id="bSlow" aria-pressed="false">Замедлить</button>
     <button class="tb lab-only" id="bTrails" aria-pressed="false">Следы</button>
+    <button class="tb game-only" id="bCam" aria-pressed="false" title="Весь стол или из-за кия">Вид: стол</button>
     <button class="tb" id="bAids" aria-pressed="true" title="Физика → геометрия → выкл">Линии: физика</button>
     <button class="tb" id="bSound" aria-pressed="true">Звук</button>
     <button class="tb lab-only" id="bLab" aria-expanded="false">⚙ Физика</button>
   </header>
   <main id="stage">
-    <div id="cwrap"><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas></div>
+    <div id="cwrap"><canvas id="table3d" aria-hidden="true"></canvas><canvas id="table" aria-label="Бильярдный стол. Тяните по столу, чтобы прицелиться"></canvas></div>
     <div id="status"><div id="st1"></div><div id="st2"></div></div>
   </main>
   <section id="ctl" aria-label="Удар">
@@ -104,6 +105,10 @@
           <label><input type="radio" name="aids" value="phys"><span>Физика</span></label>
           <label><input type="radio" name="aids" value="geom"><span>Геометрия</span></label>
           <label><input type="radio" name="aids" value="off"><span>Нет</span></label>
+        </div></div>
+        <div class="opt"><span class="ol" id="olView">Стол</span><div class="seg" role="radiogroup" aria-labelledby="olView">
+          <label><input type="radio" name="view" value="3d"><span>3D</span></label>
+          <label><input type="radio" name="view" value="2d"><span>Сверху</span></label>
         </div></div>
         <div class="opt"><span class="ol" id="olSnd">Звук</span><div class="seg" role="radiogroup" aria-labelledby="olSnd">
           <label><input type="radio" name="snd" value="on"><span>Вкл</span></label>

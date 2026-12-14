@@ -21,6 +21,11 @@ button{font:inherit;color:inherit}
 #stage{grid-area:stage;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% 45%,#2c2016 0%,#17110d 70%)}
 #cwrap{position:relative;flex:1;min-height:0}
 #table{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+/* 3D-стол под прозрачным 2D-холстом: касания принимает 2D-холст */
+#table3d{position:absolute;inset:0;width:100%;height:100%;display:none}
+#app.v3d #table3d{display:block}
+#bCam{display:none}
+#app.v3d #bCam{display:inline-block}
 /* строки состояния постоянной высоты: длинный текст обрезается, а не двигает стол */
 #status{flex:none;height:46px;padding:3px 12px 6px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden}
 #st1,#st2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -183,7 +188,9 @@ legend{font-size:14px;color:var(--muted);padding:0}
 #bNew.confirm{background:#5c0f1a;box-shadow:inset 0 0 0 2px var(--focus)}
 .cr{margin-top:12px}
 #bResume{margin:0 0 14px}
-.opts{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--edge)}
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--edge)}
+/* линии прицела — во всю ширину, «Стол» и «Звук» рядом */
+.opts .opt:first-child{grid-column:1/-1}
 .opt{display:grid;gap:4px}
 .ol{font-size:14px;color:var(--muted)}
 .opt .seg{margin:0}
@@ -208,5 +215,14 @@ legend{font-size:14px;color:var(--muted);padding:0}
 .seg{margin:2px 0 8px}
 .seg span{min-height:38px;font-size:13px}
 .card .big{height:46px;font-size:16px}
+}
+/* совсем низкий экран (360 px): меню без прокрутки */
+@media (orientation:landscape) and (max-height:380px){
+.card{padding-top:10px;padding-bottom:10px}
+.card h1{margin-bottom:6px}
+.seg span{min-height:34px;font-size:12px;line-height:1.2}
+.opt .seg span{min-height:34px;font-size:12px}
+.card .links{margin-top:6px}
+.card .links .tb{height:34px}
 }
 @media (prefers-reduced-motion:reduce){#lab,#toast{transition:none}}

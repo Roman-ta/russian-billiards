@@ -1,6 +1,6 @@
 {
   "name": "russian-billiards",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Русский бильярд (пирамида) — мобильная игра с реалистичной физикой",
   "type": "module",
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",
+    "@types/three": "^0.187.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
@@ -26,6 +27,7 @@
   "dependencies": {
     "@capacitor/android": "^9.0.0",
     "@capacitor/app": "^9.0.2",
-    "@capacitor/core": "^9.0.0"
+    "@capacitor/core": "^9.0.0",
+    "three": "^0.187.0"
   }
 }
